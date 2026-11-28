@@ -475,6 +475,14 @@ def main() -> None:
     model_dir = (work_dir / "models") if smoke else (args.model_dir or args.model.parent)
     model_dir.mkdir(parents=True, exist_ok=True)
     final = model_dir / f"{base}_ft"
+    earlier = [Path(f"{final}{suffix}") for suffix in (".torchscript.pt", ".pth", ".onnx")]
+    if not smoke and any(p.is_file() for p in earlier):   # never lose an earlier final model
+        keep = OUTPUT_DIR / "previous" / time.strftime("%Y-%m-%d_%H%M%S")
+        keep.mkdir(parents=True, exist_ok=True)
+        for p in [p for p in earlier if p.is_file()] + [results_dir / f"{base}_ft{t}.csv" for t in ("_log", "_test")]:
+            if p.is_file():
+                shutil.copy2(p, keep / p.name)
+        print(f"An earlier {final.name} model was found; copied it (and its log/test files) to {keep}", flush=True)
     for suffix in (".torchscript.pt", ".pth"):
         shutil.copy2(f"{kept['_stem']}{suffix}", f"{final}{suffix}")
     written = [write_csv(results_dir / f"{base}_ft_log.csv", kept["_log"]),
