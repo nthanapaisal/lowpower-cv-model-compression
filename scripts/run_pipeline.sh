@@ -30,6 +30,7 @@
 #   results/pruning/segformer_b2_prunedNN_ft_eval.csv     validation scores: before, after each size
 #   results/pruning/segformer_b2_prunedNN_ft_sizes.csv    per size: runtime, validation mIoU, decision
 #   results/pruning/segformer_b2_prunedNN_ft_log.csv      runtime per epoch of the kept run, GPU
+#   results/pruning/segformer_b2_prunedNN_ft_summary.csv  mIoU + person IoU: base, pruned, fine-tuned
 #   results/pruning/segformer_b2_prunedNN_ft_test.csv     the one test-set score
 #   results/pruning/segformer_b2_prunedNN_runtime.csv     minutes per pipeline step (prune, each eval, fine-tune, ...)
 #   output/pruning/                                    everything else (every size's model, full log)

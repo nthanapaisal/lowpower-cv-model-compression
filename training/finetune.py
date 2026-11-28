@@ -39,13 +39,15 @@ and 0 ("other") is ignored. Training adds random scaling (0.5-2.0x), a random
 traced (inference mode), which keeps BatchNorm statistics stable at batch 1.
 Scores reuse baseline/baseline.py (the code evaluate.py runs on the Jetson), so they are
 computed exactly as evaluate.py computes them: Top-1 pixel accuracy, correct/total labeled
-pixels and mIoU.
+pixels, mIoU, and the IoU of the person class.
 
 Writes (<name> = the pruned model's name, e.g. segformer_b2_pruned68):
     <model-dir>/<name>_ft.torchscript.pt, .pth        the kept model (export.py makes the ONNX)
     results/pruning/<name>_ft_eval.csv                 validation scores: before, and after each size
     results/pruning/<name>_ft_sizes.csv                per size: runtime, validation mIoU, gain, decision
     results/pruning/<name>_ft_log.csv                  loss and minutes per epoch of the kept run, GPU
+    results/pruning/<name>_ft_summary.csv              validation set: mIoU and person IoU of base, pruned,
+                                                       pruned + fine-tuned (every row also has Top-1)
     results/pruning/<model>_test.csv                   the one test-set score (--eval-on test)
     output/pruning/models/<name>_ft<N>.*               the model trained on N images, for every size
     output/pruning/<name>_ft<N>_log.csv                its per-epoch log
@@ -77,6 +79,7 @@ OUTPUT_DIR = REPO_DIR / "output" / "pruning"     # working files (git-ignored)
 DEFAULT_LIST = REPO_DIR / "results" / "subset_train_1000.txt"
 HELDOUT_LIST = REPO_DIR / "results" / "subset_heldout_2000.txt"
 NUM_CLASSES = 150
+PERSON = 12        # "person" (SceneParse150 label 13), the class that matters for a security camera
 IGNORE = 255
 SIZE = 512
 
@@ -219,11 +222,15 @@ def evaluate(model, device, model_path: Path, stage: str, dataset_name: str, hel
            "top1_pixel_accuracy_percent": round(100.0 * correct / total, 3),
            "correct_pixels": correct, "labeled_pixels": total,
            "mean_iou_percent": round(float(result["mean_iou_percent"]), 3),
+           "person_iou_percent": None if result["class_iou_percent"][PERSON] is None
+           else round(float(result["class_iou_percent"][PERSON]), 3),
            "eval_minutes": round(seconds / 60, 2),
            "device": torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu"}
     print(f"{dataset_name.capitalize()} set, {stage} ({row['images']} images): "
           f"Top-1 {row['top1_pixel_accuracy_percent']:.2f}%  (correct/total = {correct:,} / {total:,} labeled "
-          f"pixels), mIoU {row['mean_iou_percent']:.2f}%  [{row['eval_minutes']} min]", flush=True)
+          f"pixels), mIoU {row['mean_iou_percent']:.2f}%, person IoU "
+          f"{'n/a' if row['person_iou_percent'] is None else format(row['person_iou_percent'], '.2f') + '%'}"
+          f"  [{row['eval_minutes']} min]", flush=True)
     return row
 
 
@@ -234,6 +241,26 @@ def write_csv(path: Path, rows: list[dict]) -> Path:
         writer.writeheader()
         writer.writerows(rows)
     return path
+
+
+def write_summary(results_dir: Path, base: str, evals: list[dict], kept_images: int) -> Path:
+    """Validation set, three rows: unpruned original (base), pruned, pruned + fine-tuned (kept size)."""
+    rows = []
+    original = results_dir / "segformer_b2_eval_only.csv"      # written by --eval-only on the original
+    if original.is_file():
+        with original.open(newline="", encoding="utf-8") as stream:
+            rows.append(dict(next(csv.DictReader(stream)), stage="base: unpruned original"))
+    rows.append(dict(evals[0], stage="pruned, before fine-tuning"))
+    after = next(r for r in evals if r["stage"] == f"after fine-tuning on {kept_images} images")
+    rows.append(dict(after, stage=f"pruned + fine-tuned ({kept_images} training images, kept)"))
+    keys = ["stage", "model", "set", "images", "mean_iou_percent", "person_iou_percent",
+            "top1_pixel_accuracy_percent", "correct_pixels", "labeled_pixels", "eval_minutes"]
+    rows = [{k: r.get(k) for k in keys} for r in rows]
+    print("\nValidation set summary:\n  " + f"{'stage':<52}{'mIoU':>8}{'person IoU':>12}")
+    for r in rows:
+        print(f"  {r['stage']:<52}{float(r['mean_iou_percent']):>7.2f}%"
+              f"{'n/a' if r['person_iou_percent'] in (None, '') else format(float(r['person_iou_percent']), '.2f') + '%':>12}")
+    return write_csv(results_dir / f"{base}_ft_summary.csv", rows)
 
 
 def save_outputs(model, stem: Path) -> list[Path]:
@@ -456,6 +483,7 @@ def main() -> None:
         sizes.append({"training_images": n, "epochs": args.epochs, "gpu": gpu,
                       "train_minutes": round(seconds / 60, 1), "seconds_per_image": round(seconds / max(seen, 1), 3),
                       "validation_miou_percent": miou,
+                      "validation_person_iou_percent": None if args.no_eval else after["person_iou_percent"],
                       "gain_points": None if miou is None or previous is None else round(miou - previous, 3),
                       "decision": reason, "kept": False, "_stem": stem, "_log": log})
         write_csv(results_dir / f"{base}_ft_sizes.csv",            # kept up to date, in case the session ends
@@ -490,6 +518,7 @@ def main() -> None:
                          [{k: v for k, v in s.items() if not k.startswith("_")} for s in sizes])]
     if evals:
         written.append(write_csv(results_dir / f"{base}_ft_eval.csv", evals))
+        written.append(write_summary(results_dir, base, evals, kept["training_images"]))
 
     print(f"\nKept: {kept['training_images']} training images"
           + (f", validation mIoU {kept['validation_miou_percent']:.2f}%" if kept["validation_miou_percent"] is not None

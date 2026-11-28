@@ -42,7 +42,9 @@ Files:
   - segformer_b2_pruned68_ft_eval.csv     validation set: Top-1, correct/total, mIoU before and after each size
   - segformer_b2_pruned68_ft_sizes.csv    per training-set size: runtime, validation mIoU, gain, decision
   - segformer_b2_pruned68_ft_log.csv      runtime per epoch of the kept run, GPU
+  - segformer_b2_pruned68_ft_summary.csv  mIoU and person IoU: base, pruned, pruned + fine-tuned
   - segformer_b2_pruned68_ft_test.csv     the one final score on the test set (official ADE20K validation)
+  (every score file also has the person IoU, the class that matters for the security camera)
 ./output/pruning (git-ignored): working files (pruning_target.txt with the chosen ratio, 10-90% ladder metrics, pruned models before fine-tuning, refinement runs, full logs)
 
 Locally Existings Directories:
