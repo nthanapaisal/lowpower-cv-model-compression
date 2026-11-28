@@ -1,41 +1,55 @@
 #!/usr/bin/env python3
-"""Fine-tune a pruned SegFormer-B2 on the stratified 1000-image ADE20K subset.
+"""Fine-tune a pruned SegFormer-B2, growing the training set until the validation set says stop.
 
 Pruning lowers the mIoU; this retrains the pruned model so the surviving
 channels take over the lost work. It trains the TorchScript file that
 prune.py writes, so it needs PyTorch only (no Transformers): it runs on a
 GPU machine (Colab) or on a Jetson training board.
 
-    python3 training/finetune.py model/segformer_b2_pruned40.torchscript.pt
+Three image sets, kept apart so the final number is honest:
+    training set    ADE20K train images the model learns from: results/subset_train_1000.txt, then
+                    _2000.txt, _3000.txt, ... made as needed (nested: each holds the one before it)
+    validation set  2,000 other ADE20K train images, never trained on: results/subset_heldout_2000.txt.
+                    Every before/after score and every choice below is made on it.
+    test set        the official 2,000 ADE20K validation images. Scored once, on the final
+                    model, after every choice is fixed (--eval-only --eval-on test).
 
-Defaults follow the plan: the 1000 images listed in results/subset_train_1000.txt,
-10 epochs, batch size 1 with gradients accumulated over 8 images (the Jetson's
-memory allows only batch 1-2 at 512x512), AdamW at 6e-5 with linear decay.
-For a short round between pruning steps use --epochs 1.
+    # grow the training set; keeps the best model as model/segformer_b2_pruned68_ft.*
+    python3 training/finetune.py output/pruning/models/segformer_b2_pruned68.torchscript.pt --model-dir model
+    # score any model on the validation set (e.g. the unpruned original, as the reference)
+    python3 training/finetune.py model/segformer_b2.torchscript.pt --eval-only
+    # the one final score on the test set
+    python3 training/finetune.py model/segformer_b2_pruned68_ft.pth --eval-only --eval-on test
 
-Writes, next to the input model:
-    <name>_ft.torchscript.pt   for latency and evaluate.py
-    <name>_ft.pth              state dict, for prune.py --start (next pruning step)
-    results/<name>_ft_log.csv  loss, wall-clock time per epoch, and the GPU used
-No ONNX here: export is its own step (python3 training/export.py <name>_ft.torchscript.pt).
+Growth rule (fixed before any run, validation set only). Start with --list (1000 images) and add
+--step (1000) more each time, with no fixed cap; the next list keeps every image of the one before
+and adds a stratified sample of unused training images (needs ADEChallengeData2016.zip). Every size
+starts from the same pruned model, with the same epochs and settings. After each size:
+    validation mIoU >= --target (44.8)                -> stop, target reached
+    gain over the previous size < --min-gain (1.0 pt) -> stop, plateau: more data is not helping
+    no unused training images left (or --max-images)  -> stop
+The model kept is the one with the highest validation mIoU (the smaller set on a tie).
 
+Training settings: 10 epochs, batch size 1 with gradients accumulated over 8 images
+(the Jetson's memory allows only batch 1-2 at 512x512), AdamW at 6e-5 with linear decay.
 Preprocessing matches the evaluation: images are scaled to [0, 1] and normalized
 with the mean and std in preprocessing.json; labels 1-150 become classes 0-149
 and 0 ("other") is ignored. Training adds random scaling (0.5-2.0x), a random
 512x512 crop and horizontal flips. BatchNorm and dropout stay as they were
 traced (inference mode), which keeps BatchNorm statistics stable at batch 1.
+Scores reuse baseline/baseline.py (the code evaluate.py runs on the Jetson), so they are
+computed exactly as evaluate.py computes them: Top-1 pixel accuracy, correct/total labeled
+pixels and mIoU.
 
-Before and after training it also runs an evaluate-only pass over the first 2000
-validation images and prints Top-1 pixel accuracy and correct/total labeled
-pixels, so the recovery is visible (saved to results/<name>_ft_eval.csv). The
-validation images are never used for training: the training list holds only
-images/training files. No energy, latency or mIoU is measured here; that is
-evaluate.py on the Jetson. The evaluation reuses baseline/baseline.py, so the
-numbers are computed exactly as evaluate.py computes them, and it reads
-./ade20k-scene-parse-150/images/validation (scripts/sync_subset.sh --val).
-
-Time 20 steps before a full run, to give the wall-clock estimate:
-    python3 training/finetune.py <model> --max-steps 20 --no-eval
+Writes (<name> = the pruned model's name, e.g. segformer_b2_pruned68):
+    <model-dir>/<name>_ft.torchscript.pt, .pth        the kept model (export.py makes the ONNX)
+    results/pruning/<name>_ft_eval.csv                 validation scores: before, and after each size
+    results/pruning/<name>_ft_sizes.csv                per size: runtime, validation mIoU, gain, decision
+    results/pruning/<name>_ft_log.csv                  loss and minutes per epoch of the kept run, GPU
+    results/pruning/<model>_test.csv                   the one test-set score (--eval-on test)
+    output/pruning/models/<name>_ft<N>.*               the model trained on N images, for every size
+    output/pruning/<name>_ft<N>_log.csv                its per-epoch log
+Timing runs (--max-steps) write to output/pruning/smoke/ and never touch model/ or results/.
 """
 
 from __future__ import annotations
@@ -45,6 +59,7 @@ import csv
 import json
 import math
 import random
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -57,8 +72,10 @@ from torch.utils.data import DataLoader, Dataset
 PROJECT_DIR = Path(__file__).resolve().parent
 REPO_DIR = PROJECT_DIR.parent
 DEFAULT_DATA = REPO_DIR / "ade20k-scene-parse-150"
-RESULTS_DIR = REPO_DIR / "results"
-DEFAULT_LIST = RESULTS_DIR / "subset_train_1000.txt"
+RESULTS_DIR = REPO_DIR / "results" / "pruning"   # requested metrics and runtime (tracked)
+OUTPUT_DIR = REPO_DIR / "output" / "pruning"     # working files (git-ignored)
+DEFAULT_LIST = REPO_DIR / "results" / "subset_train_1000.txt"
+HELDOUT_LIST = REPO_DIR / "results" / "subset_heldout_2000.txt"
 NUM_CLASSES = 150
 IGNORE = 255
 SIZE = 512
@@ -72,21 +89,32 @@ def find_data_root(path: Path) -> Path:
                      "Run `python3 training/prune.py subset` or pass --data.")
 
 
-def training_pairs(root: Path, list_path: Path | None) -> list[tuple[Path, Path]]:
-    if list_path is None or not list_path.is_file():
-        raise SystemExit(f"Training list {list_path} not found. Fine-tuning uses only the stratified subset "
-                         "from `python3 training/prune.py subset`.")
-    names = [line.strip() for line in list_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    leaked = [n for n in names if "_val_" in n or "validation" in n]
-    if leaked:
-        raise SystemExit(f"{len(leaked)} names in {list_path} look like validation images (first: {leaked[0]}). "
-                         "Validation images are for evaluation only, never for fine-tuning.")
+def read_names(path: Path) -> list[str]:
+    if not path.is_file():
+        raise SystemExit(f"Image list {path} not found. Lists come from `python3 training/prune.py subset`.")
+    return [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def image_pairs(root: Path, names: list[str]) -> list[tuple[Path, Path]]:
     pairs = [(root / "images" / "training" / n, root / "annotations" / "training" / (Path(n).stem + ".png"))
              for n in names]
     missing = [str(p) for pair in pairs for p in pair if not p.is_file()]
     if missing:
         raise SystemExit(f"{len(missing)} listed files are missing; first: {missing[0]}")
     return pairs
+
+
+def training_pairs(root: Path, list_path: Path, heldout: set[str]) -> list[tuple[Path, Path]]:
+    names = read_names(list_path)
+    leaked = [n for n in names if "_val_" in n or "validation" in n]
+    if leaked:
+        raise SystemExit(f"{len(leaked)} names in {list_path} look like test-set images (first: {leaked[0]}). "
+                         "The official validation images are the test set, never for fine-tuning.")
+    shared = sorted(set(names) & heldout)
+    if shared:
+        raise SystemExit(f"{len(shared)} images in {list_path} are also in the validation set "
+                         f"(first: {shared[0]}). The two sets must not overlap.")
+    return image_pairs(root, names)
 
 
 def load_preprocessing(model_path: Path) -> dict:
@@ -138,29 +166,74 @@ class SubsetDataset(Dataset):
         return pixels.contiguous(), labels.contiguous()
 
 
-def evaluate_val(model, device, model_path: Path, limit: int, stage: str) -> dict:
-    """Evaluate only, never train: Top-1 pixel accuracy and correct/total on the first `limit` validation images.
+class HeldOutSet:
+    """The validation set (held-out training images) in the item format baseline.evaluate_accuracy reads."""
 
-    Reuses baseline/baseline.py (the code evaluate.py runs on the Jetson), so the numbers are
-    computed the same way: the 512x512 input, logits upsampled to the label size, label 0 ignored.
+    def __init__(self, pairs):
+        self.pairs = pairs
+
+    def __len__(self):
+        return len(self.pairs)
+
+    def __getitem__(self, index):
+        from PIL import Image
+        image_path, mask_path = self.pairs[index]
+        with Image.open(image_path) as image_file:
+            image = image_file.convert("RGB")
+        with Image.open(mask_path) as mask_file:
+            annotation = mask_file.copy()   # keep the indexed label values
+        return {"image": image, "annotation": annotation}
+
+
+def _processor_source(model_path: Path) -> str:
+    """baseline._load_processor reads preprocessing.json next to the path it is given."""
+    for candidate in (model_path, REPO_DIR / "model" / "segformer_b2.torchscript.pt"):
+        if (candidate.parent / "preprocessing.json").is_file():
+            return str(candidate)
+    raise SystemExit("preprocessing.json not found next to the model or in model/.")
+
+
+def evaluate(model, device, model_path: Path, stage: str, dataset_name: str, heldout_pairs, limit) -> dict:
+    """Evaluate only, never train: Top-1 pixel accuracy, correct/total labeled pixels and mIoU.
+
+    dataset_name "validation" = the held-out training images; "test" = the official ADE20K
+    validation images. Reuses baseline/baseline.py so the numbers match evaluate.py.
     """
     sys.path.insert(0, str(REPO_DIR / "baseline"))
     import baseline as bl
     was_training = model.training
     model.eval()
-    dataset = bl.load_evaluation_dataset(bl.DATASET_ID, num_images=limit)
-    processor = bl._load_processor(str(model_path))    # preprocessing.json next to the model
-    result = bl.evaluate_accuracy(model, dataset, processor, device)
+    if dataset_name == "test":
+        dataset = bl.load_evaluation_dataset(bl.DATASET_ID, num_images=limit)
+    else:
+        dataset = HeldOutSet(heldout_pairs[:limit] if limit else heldout_pairs)
+    processor = bl._load_processor(_processor_source(model_path))
+    started = time.time()
+    with torch.no_grad():
+        result = bl.evaluate_accuracy(model, dataset, processor, device)
+    seconds = time.time() - started
     model.train(was_training)
     confusion = result["confusion_matrix"]
     correct, total = int(confusion.trace()), int(confusion.sum())
-    row = {"stage": stage, "model": model_path.name, "images": result["num_images"],
+    row = {"stage": stage, "model": model_path.name, "set": dataset_name, "images": result["num_images"],
            "top1_pixel_accuracy_percent": round(100.0 * correct / total, 3),
            "correct_pixels": correct, "labeled_pixels": total,
-           "mean_iou_percent": round(float(result["mean_iou_percent"]), 3)}
-    print(f"Validation, {stage} ({row['images']} images): Top-1 {row['top1_pixel_accuracy_percent']:.2f}%  "
-          f"(correct/total = {correct:,} / {total:,} labeled pixels), mIoU {row['mean_iou_percent']:.2f}%", flush=True)
+           "mean_iou_percent": round(float(result["mean_iou_percent"]), 3),
+           "eval_minutes": round(seconds / 60, 2),
+           "device": torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu"}
+    print(f"{dataset_name.capitalize()} set, {stage} ({row['images']} images): "
+          f"Top-1 {row['top1_pixel_accuracy_percent']:.2f}%  (correct/total = {correct:,} / {total:,} labeled "
+          f"pixels), mIoU {row['mean_iou_percent']:.2f}%  [{row['eval_minutes']} min]", flush=True)
     return row
+
+
+def write_csv(path: Path, rows: list[dict]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    return path
 
 
 def save_outputs(model, stem: Path) -> list[Path]:
@@ -173,62 +246,19 @@ def save_outputs(model, stem: Path) -> list[Path]:
     return written
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("model", type=Path, help="pruned .torchscript.pt from prune.py")
-    parser.add_argument("--data", type=Path, default=DEFAULT_DATA, help="folder with images/ and annotations/")
-    parser.add_argument("--list", type=Path, default=DEFAULT_LIST, help="training image names (the 1000 subset)")
-    parser.add_argument("--epochs", type=int, default=10)
-    parser.add_argument("--batch-size", type=int, default=1)
-    parser.add_argument("--accumulate", type=int, default=8, help="images per optimizer step = batch x this")
-    parser.add_argument("--lr", type=float, default=6e-5)
-    parser.add_argument("--weight-decay", type=float, default=0.01)
-    parser.add_argument("--workers", type=int, default=2)
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--max-steps", type=int, default=0, help="stop after this many images (timing runs)")
-    parser.add_argument("--device", default=None, help="default: cuda if available, else cpu")
-    parser.add_argument("--no-eval", action="store_true",
-                        help="skip the before/after validation pass (timing runs)")
-    parser.add_argument("--val-limit", type=int, default=2000, help="validation images for the before/after pass")
-    parser.add_argument("--eval-only", action="store_true",
-                        help="only score the given model (.torchscript.pt or .pth) on the validation images: "
-                             "no training, no model files written")
-    args = parser.parse_args()
+def seed_everything(seed: int) -> None:
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
 
-    random.seed(args.seed)
-    np.random.seed(args.seed)
-    torch.manual_seed(args.seed)
-    device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
-    if args.eval_only:
-        if args.model.name.endswith(".torchscript.pt"):
-            model = torch.jit.load(str(args.model), map_location=device)
-        else:
-            from prune import load_checkpoint
-            model = load_checkpoint(args.model).to(device)
-        row = evaluate_val(model, device, args.model, args.val_limit, "evaluation only")
-        out = RESULTS_DIR / f"{args.model.name.split('.')[0]}_eval_only.csv"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        with out.open("w", newline="", encoding="utf-8") as stream:
-            writer = csv.DictWriter(stream, fieldnames=list(row))
-            writer.writeheader()
-            writer.writerow(row)
-        print(f"Saved {out}")
-        return
-    root = find_data_root(args.data)
-    pairs = training_pairs(root, args.list)
-    print(f"Fine-tuning on {len(pairs)} images listed in {args.list} (stratified subset).", flush=True)
-    preprocessing = load_preprocessing(args.model)
-    if (int(preprocessing["height"]), int(preprocessing["width"])) != (SIZE, SIZE):
-        raise SystemExit("Expected a 512x512 model.")
 
-    gpu = torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu"
-    print(f"Training device: {gpu}", flush=True)
-    model = torch.jit.load(str(args.model), map_location=device)
+def train_once(model_path: Path, pairs, preprocessing: dict, args, device, gpu: str):
+    """Fine-tune a fresh copy of the pruned model on `pairs`. Returns (model, log, seconds, images seen)."""
+    model = torch.jit.load(str(model_path), map_location=device)
     model.train()
     parameters = [p for p in model.parameters() if p.requires_grad]
-    print(f"Model {args.model.name}: {sum(p.numel() for p in parameters):,} trainable parameters on {device}. "
-          f"Training images: {len(pairs)} from {root}.", flush=True)
-
+    print(f"Model {model_path.name}: {sum(p.numel() for p in parameters):,} trainable parameters on {device}. "
+          f"Training images: {len(pairs)}.", flush=True)
     loader = DataLoader(SubsetDataset(pairs, preprocessing), batch_size=args.batch_size, shuffle=True,
                         drop_last=True, num_workers=args.workers, pin_memory=device.type == "cuda",
                         persistent_workers=args.workers > 0)
@@ -239,10 +269,6 @@ def main() -> None:
     schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda step: max(0.0, 1 - step / total_updates))
     criterion = nn.CrossEntropyLoss(ignore_index=IGNORE)
 
-    stem = args.model.parent / (args.model.name.replace(".torchscript.pt", "") + "_ft")
-    evals = []
-    if not args.no_eval:
-        evals.append(evaluate_val(model, device, args.model, args.val_limit, "before fine-tuning"))
     log, seen, started = [], 0, time.time()
     optimizer.zero_grad(set_to_none=True)
     for epoch in range(1, args.epochs + 1):
@@ -277,32 +303,193 @@ def main() -> None:
         print(f"Epoch {epoch}: loss {log[-1]['train_loss']}, {log[-1]['epoch_minutes']} min", flush=True)
         if seen >= total_images:
             break
+    return model, log, time.time() - started, seen
 
-    trained_seconds = time.time() - started
-    log_path = RESULTS_DIR / f"{stem.name}_log.csv"
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    with log_path.open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(log[0]))
-        writer.writeheader()
-        writer.writerows(log)
+
+def decide(miou, previous, target: float, min_gain: float, can_grow: bool) -> tuple[bool, str]:
+    """The growth rule: (stop?, reason). miou/previous are validation mIoU, previous None for the first size."""
+    if miou is not None and miou >= target:
+        return True, f"target reached ({miou:.2f}% >= {target:.2f}%)"
+    if miou is not None and previous is not None and miou - previous < min_gain:
+        return True, f"plateau: gain {miou - previous:+.2f} points < {min_gain:.2f}, more data is not helping"
+    if not can_grow:
+        return True, "no more training images to add"
+    return False, "no evaluation (timing run): next size" if miou is None else \
+        "below target and still improving: next size"
+
+
+def next_list(args, size: int, previous: Path | None, heldout_list: Path) -> Path:
+    """results/subset_train_<size>.txt: kept if it exists, else made (nested, disjoint from the validation set).
+
+    Either way its images are copied out of the zip into --data.
+    """
+    import prune
+    if not args.zip.is_file():
+        raise SystemExit(f"{args.zip} not found: it is needed to make and extract training lists.")
+    path = REPO_DIR / "results" / f"subset_train_{size}.txt"
+    prune.run_subset(args.zip, size, args.seed, args.data, path, None, exclude=[heldout_list],
+                     include=[previous] if previous else None, reuse=True)
+    return path
+
+
+def training_pool(args) -> int:
+    """Number of ADE20K training images (from prune.py's cached class table)."""
+    import prune
+    images, _, complete = prune.class_presence(args.zip, "training", cache=args.data / ".presence_training.npz")
+    if not complete:
+        raise SystemExit("The class table of the training images is incomplete; run prune.py subset once.")
+    return len(images)
+
+
+def run_eval_only(args, device) -> None:
+    if args.model.name.endswith(".torchscript.pt"):
+        model = torch.jit.load(str(args.model), map_location=device)
+    else:
+        from prune import load_checkpoint
+        model = load_checkpoint(args.model).to(device)
+    name = args.model.name.split(".")[0]
+    if args.eval_on == "test":
+        out = RESULTS_DIR / f"{name}_test.csv"
+        if out.is_file() and not args.force and not args.eval_limit:
+            raise SystemExit(f"{out} already exists: the test set is scored once, on the final model, after every "
+                             "choice is fixed. Re-scoring after changes turns it into a second validation set. "
+                             "Use --force only if the earlier score was a mistake (and say so in the report).")
+        if args.eval_limit:
+            out = OUTPUT_DIR / "smoke" / out.name
+        row = evaluate(model, device, args.model, "final", "test", None, args.eval_limit)
+    else:
+        heldout = image_pairs(find_data_root(args.data), read_names(args.eval_list))
+        out = (OUTPUT_DIR / "smoke" if args.eval_limit else RESULTS_DIR) / f"{name}_eval_only.csv"
+        row = evaluate(model, device, args.model, "evaluation only", "validation", heldout, args.eval_limit)
+    print(f"Saved {write_csv(out, [row])}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("model", type=Path, help="pruned .torchscript.pt from prune.py (or any model with --eval-only)")
+    parser.add_argument("--data", type=Path, default=DEFAULT_DATA, help="folder with images/ and annotations/")
+    parser.add_argument("--list", type=Path, default=DEFAULT_LIST, help="first training set (1000 images)")
+    parser.add_argument("--step", type=int, default=1000, help="training images added for each next size")
+    parser.add_argument("--max-images", type=int, default=0,
+                        help="optional upper limit on the training-set size (0 = every unused training image)")
+    parser.add_argument("--zip", type=Path, default=REPO_DIR / "ADEChallengeData2016.zip",
+                        help="ADE20K zip, for making the larger training lists")
+    parser.add_argument("--eval-list", type=Path, default=HELDOUT_LIST,
+                        help="validation set: held-out training images, never trained on")
+    parser.add_argument("--target", type=float, default=44.8,
+                        help="stop when validation mIoU reaches this (43.81 floor + about 1 point of margin)")
+    parser.add_argument("--min-gain", type=float, default=1.0,
+                        help="stop when the next size adds fewer mIoU points than this")
+    parser.add_argument("--epochs", type=int, default=10, help="fixed for every training-set size")
+    parser.add_argument("--batch-size", type=int, default=1)
+    parser.add_argument("--accumulate", type=int, default=8, help="images per optimizer step = batch x this")
+    parser.add_argument("--lr", type=float, default=6e-5)
+    parser.add_argument("--weight-decay", type=float, default=0.01)
+    parser.add_argument("--workers", type=int, default=2)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--max-steps", type=int, default=0, help="stop after this many images (timing runs)")
+    parser.add_argument("--device", default=None, help="default: cuda if available, else cpu")
+    parser.add_argument("--no-eval", action="store_true", help="skip the validation-set scores (timing runs)")
+    parser.add_argument("--eval-limit", "--val-limit", type=int, default=0,
+                        help="score only the first N images (quick checks; results go to output/pruning/smoke)")
+    parser.add_argument("--model-dir", type=Path, default=None,
+                        help="where the kept .pth/.torchscript.pt go (default: next to the input model)")
+    parser.add_argument("--eval-only", action="store_true",
+                        help="only score the given model (.torchscript.pt or .pth): no training")
+    parser.add_argument("--eval-on", choices=["validation", "test"], default="validation",
+                        help="with --eval-only: the held-out validation set, or the test set (once, final model)")
+    parser.add_argument("--force", action="store_true", help="allow a second test-set score (see --eval-on)")
+    args = parser.parse_args()
+
+    seed_everything(args.seed)
+    device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    if args.eval_only:
+        run_eval_only(args, device)
+        return
+    if args.eval_on == "test":
+        parser.error("--eval-on test is only for --eval-only on the final model")
+
+    smoke = bool(args.max_steps or args.eval_limit)
+    results_dir = OUTPUT_DIR / "smoke" if smoke else RESULTS_DIR
+    work_dir = OUTPUT_DIR / "smoke" if smoke else OUTPUT_DIR
+    root = find_data_root(args.data)
+    heldout_names = read_names(args.eval_list) if not args.no_eval else []
+    heldout = image_pairs(root, heldout_names) if heldout_names else []
+    preprocessing = load_preprocessing(args.model)
+    if (int(preprocessing["height"]), int(preprocessing["width"])) != (SIZE, SIZE):
+        raise SystemExit("Expected a 512x512 model.")
+    gpu = torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu"
+    first = training_pairs(root, args.list, set(heldout_names))
+    pool = training_pool(args) - len(heldout_names) if args.zip.is_file() else len(first)
+    limit = min(pool, args.max_images) if args.max_images else pool
+    print(f"Training device: {gpu}. Training set starts at {len(first)} images and grows by {args.step} "
+          f"(up to {limit} unused training images); {args.epochs} epochs each. "
+          f"Validation set: {len(heldout)} held-out images ({args.eval_list.name}).", flush=True)
+
+    base = args.model.name.replace(".torchscript.pt", "")
+    evals = []
     if not args.no_eval:
-        evals.append(evaluate_val(model, device, args.model, args.val_limit, "after fine-tuning"))
-        eval_path = RESULTS_DIR / f"{stem.name}_eval.csv"
-        with eval_path.open("w", newline="", encoding="utf-8") as stream:
-            writer = csv.DictWriter(stream, fieldnames=list(evals[0]))
-            writer.writeheader()
-            writer.writerows(evals)
-        before, after = evals
-        print(f"Recovery on {after['images']} validation images: Top-1 {before['top1_pixel_accuracy_percent']:.2f}% -> "
-              f"{after['top1_pixel_accuracy_percent']:.2f}% "
-              f"({after['top1_pixel_accuracy_percent'] - before['top1_pixel_accuracy_percent']:+.2f} points); "
-              f"mIoU {before['mean_iou_percent']:.2f}% -> {after['mean_iou_percent']:.2f}%; "
-              f"correct {before['correct_pixels']:,} -> {after['correct_pixels']:,} of "
-              f"{after['labeled_pixels']:,} labeled pixels", flush=True)
-    written = save_outputs(model, stem)
-    print(f"Wall-clock training time: {trained_seconds / 60:.1f} min for {seen} images "
-          f"({trained_seconds / max(seen, 1):.2f} s/image on {gpu}).")
-    for path in written + [log_path] + ([eval_path] if not args.no_eval else []):
+        pruned = torch.jit.load(str(args.model), map_location=device)
+        evals.append(evaluate(pruned, device, args.model, "before fine-tuning", "validation", heldout,
+                              args.eval_limit))
+        del pruned
+    sizes, previous, list_path, pairs = [], None, args.list, first
+    while True:
+        n = len(pairs)
+        print(f"\n--- training set {len(sizes) + 1}: {n} images ({list_path.name})", flush=True)
+        seed_everything(args.seed)     # same start for every size, so only the data differs
+        model, log, seconds, seen = train_once(args.model, pairs, preprocessing, args, device, gpu)
+        stem = work_dir / "models" / f"{base}_ft{n}"
+        stem.parent.mkdir(parents=True, exist_ok=True)
+        write_csv(work_dir / f"{stem.name}_log.csv", log)
+        miou = None
+        if not args.no_eval:
+            after = evaluate(model, device, args.model, f"after fine-tuning on {n} images", "validation",
+                             heldout, args.eval_limit)
+            evals.append(after)
+            miou = after["mean_iou_percent"]
+        save_outputs(model, stem)
+        del model
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+        stop, reason = decide(miou, previous, args.target, args.min_gain, can_grow=n + args.step <= limit)
+        sizes.append({"training_images": n, "epochs": args.epochs, "gpu": gpu,
+                      "train_minutes": round(seconds / 60, 1), "seconds_per_image": round(seconds / max(seen, 1), 3),
+                      "validation_miou_percent": miou,
+                      "gain_points": None if miou is None or previous is None else round(miou - previous, 3),
+                      "decision": reason, "kept": False, "_stem": stem, "_log": log})
+        write_csv(results_dir / f"{base}_ft_sizes.csv",            # kept up to date, in case the session ends
+                  [{k: v for k, v in s.items() if not k.startswith("_")} for s in sizes])
+        if evals:
+            write_csv(results_dir / f"{base}_ft_eval.csv", evals)
+        print(f"Decision after {n} images: {reason}", flush=True)
+        if stop:
+            break
+        previous = miou
+        list_path = next_list(args, n + args.step, list_path, args.eval_list)
+        pairs = training_pairs(root, list_path, set(heldout_names))
+
+    scored = [s for s in sizes if s["validation_miou_percent"] is not None]
+    kept = max(scored, key=lambda s: (s["validation_miou_percent"], -s["training_images"])) if scored else sizes[-1]
+    kept["kept"] = True
+    model_dir = (work_dir / "models") if smoke else (args.model_dir or args.model.parent)
+    model_dir.mkdir(parents=True, exist_ok=True)
+    final = model_dir / f"{base}_ft"
+    for suffix in (".torchscript.pt", ".pth"):
+        shutil.copy2(f"{kept['_stem']}{suffix}", f"{final}{suffix}")
+    written = [write_csv(results_dir / f"{base}_ft_log.csv", kept["_log"]),
+               write_csv(results_dir / f"{base}_ft_sizes.csv",
+                         [{k: v for k, v in s.items() if not k.startswith("_")} for s in sizes])]
+    if evals:
+        written.append(write_csv(results_dir / f"{base}_ft_eval.csv", evals))
+
+    print(f"\nKept: {kept['training_images']} training images"
+          + (f", validation mIoU {kept['validation_miou_percent']:.2f}%" if kept["validation_miou_percent"] is not None
+             else ""), flush=True)
+    if kept["validation_miou_percent"] is not None and kept["validation_miou_percent"] < args.target:
+        print(f"Target {args.target:.2f}% not reached on the validation set. Next options: distillation from the "
+              "unpruned model, or a lower pruning ratio. Decide on the validation set, not the test set.", flush=True)
+    for path in [Path(f"{final}.torchscript.pt"), Path(f"{final}.pth")] + written:
         print(f"Saved {path}")
 
 

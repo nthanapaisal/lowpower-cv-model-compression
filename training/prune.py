@@ -76,6 +76,7 @@ PROJECT_DIR = Path(__file__).resolve().parent
 REPO_DIR = PROJECT_DIR.parent
 OUTPUT_DIR = REPO_DIR / "model"        # models: TorchScript, .pth, ONNX, engines (git-ignored)
 RESULTS_DIR = REPO_DIR / "results"      # metrics and other outputs (tracked)
+SCRATCH_DIR = REPO_DIR / "output" / "pruning"   # supporting files nobody else needs (git-ignored)
 sys.path.insert(0, str(PROJECT_DIR))
 from load_model import CHECKPOINTS  # noqa: E402  (also points the Hugging Face cache at training/.cache)
 
@@ -993,20 +994,63 @@ def write_subset(zip_path: Path, chosen_images: list[str], out_dir: Path, includ
                     target.write_bytes(source.read())
 
 
+def _read_list(paths) -> set[str]:
+    return {line.strip() for path in paths for line in Path(path).read_text(encoding="utf-8").splitlines()
+            if line.strip()}
+
+
 def run_subset(zip_path: Path, size: int, seed: int, out_dir: Path, list_path: Path,
-               time_budget: float | None) -> None:
+               time_budget: float | None, exclude: list[Path] | None = None,
+               include: list[Path] | None = None, reuse: bool = False) -> None:
+    """Stratified list of `size` training images, written to `list_path`.
+
+    exclude: lists whose images may not be picked (keeps sets disjoint, e.g. the validation set).
+    include: lists whose images must be kept (nested training sets: 2000 holds the 1000, and so on);
+             the rest is sampled, stratified, from the images not yet used.
+    reuse: if `list_path` already exists, keep it as it is and only copy its images out of the zip.
+    """
+    import numpy as np
     out_dir.mkdir(parents=True, exist_ok=True)
     cache = out_dir / ".presence_training.npz"   # inside the git-ignored data folder
     images, presence, complete = class_presence(zip_path, "training", cache=cache, time_budget=time_budget)
     if not complete:
         print(f"Paused after the time budget; run the same command again to continue ({cache}).")
         return
-    chosen = stratified_subset(presence, size, seed)
+    if reuse and list_path.is_file():
+        names = _read_list([list_path])
+        chosen_images = [name for name in images if Path(name).name in names]
+        if len(chosen_images) != len(names):
+            raise SystemExit(f"{len(names) - len(chosen_images)} images of {list_path} were not found in the zip.")
+        write_subset(zip_path, chosen_images, out_dir)
+        print(f"Kept {list_path} as it is; copied its {len(chosen_images)} training images and all validation "
+              f"image/annotation pairs to {out_dir}")
+        return
+    banned = _read_list(exclude or [])
+    wanted = _read_list(include or [])
+    if banned & wanted:
+        raise SystemExit(f"{len(banned & wanted)} images are in both --include and --exclude lists.")
+    if banned:    # leave out images used elsewhere (e.g. the validation set), so the lists never overlap
+        keep = [i for i, name in enumerate(images) if Path(name).name not in banned]
+        print(f"Excluding {len(images) - len(keep)} images listed in {', '.join(str(p) for p in exclude)}.")
+        images, presence = [images[i] for i in keep], presence[keep]
+    forced = [i for i, name in enumerate(images) if Path(name).name in wanted]
+    if len(forced) != len(wanted):
+        raise SystemExit(f"{len(wanted) - len(forced)} images from --include were not found in the zip.")
+    if len(forced) > size:
+        raise SystemExit(f"--include already holds {len(forced)} images, more than --size {size}.")
+    if forced:
+        print(f"Keeping the {len(forced)} images of {', '.join(str(p) for p in include)}; "
+              f"sampling {size - len(forced)} more.")
+    rest = np.array([i for i, name in enumerate(images) if Path(name).name not in wanted], dtype=np.int64)
+    extra = rest[stratified_subset(presence[rest], size - len(forced), seed)] if size > len(forced) else []
+    chosen = np.array(sorted(forced + [int(i) for i in extra]), dtype=np.int64)
     balance = subset_balance(presence, chosen)
     chosen_images = [images[i] for i in chosen]
     list_path.parent.mkdir(parents=True, exist_ok=True)
     list_path.write_text("".join(Path(name).name + "\n" for name in chosen_images), encoding="utf-8")
-    with (list_path.with_suffix(".classes.csv")).open("w", newline="", encoding="utf-8") as stream:
+    classes_path = SCRATCH_DIR / (list_path.stem + ".classes.csv")
+    classes_path.parent.mkdir(parents=True, exist_ok=True)
+    with classes_path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)
         writer.writerow(["class_id", "images_in_full_set", "images_in_subset", "expected_in_subset"])
         for c in range(NUM_CLASSES):
@@ -1069,6 +1113,12 @@ def main() -> None:
     s.add_argument("--seed", type=int, default=0)
     s.add_argument("--out", type=Path, default=REPO_DIR / "ade20k-scene-parse-150")
     s.add_argument("--list", type=Path, default=RESULTS_DIR / "subset_train_1000.txt")
+    s.add_argument("--exclude", type=Path, nargs="*", default=[],
+                   help="image lists to leave out before sampling (keeps new lists disjoint from them)")
+    s.add_argument("--include", type=Path, nargs="*", default=[],
+                   help="image lists to keep in the new list (nested training sets)")
+    s.add_argument("--reuse", action="store_true",
+                   help="if --list exists, keep it and only copy its images out of the zip")
     s.add_argument("--time-budget", type=float, default=None, help=argparse.SUPPRESS)
     args = parser.parse_args()
 
@@ -1109,7 +1159,8 @@ def main() -> None:
     else:
         if not args.zip.is_file():
             parser.error(f"{args.zip} not found")
-        run_subset(args.zip, args.size, args.seed, args.out, args.list, args.time_budget)
+        run_subset(args.zip, args.size, args.seed, args.out, args.list, args.time_budget, args.exclude, args.include,
+                   args.reuse)
 
 
 if __name__ == "__main__":

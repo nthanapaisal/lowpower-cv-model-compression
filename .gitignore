@@ -5,3 +5,4 @@ model/*
 __pycache__/
 training/.cache/
 ade20k_subset.tar
+output/

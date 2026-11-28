@@ -26,14 +26,24 @@ Files:
 ./training 
 - ./training/load_model.py to load models locally into ./model
 - ./training/prune.py prune Segformer-B2 FP32
-- ./training/finetune.py finetune using subset training data (1000) from ADE20K, with before/after validation (no ONNX)
+- ./training/finetune.py finetune on 1000 ADE20K training images, adding 1000 more each round (same epochs, no cap),
+  scored on 2000 held-out training images (the validation set); stops at 44.8% mIoU or at a plateau (no ONNX)
 - ./training/export.py pruned + finetune -> onnx
 - ./training/evaluate.py evaluate models on the Jetson (S0-S4), Nikki (on main)
 - ./training/quantization.py quantize S0 - S4
 - ./training/distill.py
 
-./model (git-ignored): all models: TorchScript, .pth, ONNX, TensorRT engines
-./results: metrics and other outputs (pruning_metrics.*, pruned_latency.csv, subset_train_1000.*, *_ft_log.csv, *_ft_eval.csv)
+./model (git-ignored except the final pruned model): the pruned + fine-tuned ONNX and .pth for the Jetson
+./results: subset_train_<N>.txt (training sets, 1000 and up), subset_heldout_2000.txt (validation set: held-out
+  training images), pruning_metrics_68.* (six pruning metrics of the chosen 68% model)
+./results/pruning: what the pruning stage hands over
+  - pruned_latency.csv, pruned_latency_68_confirm.csv   Jetson P99 latency (3 sessions, spread)
+  - segformer_b2_eval_only.csv            unpruned original on the validation set (reference)
+  - segformer_b2_pruned68_ft_eval.csv     validation set: Top-1, correct/total, mIoU before and after each size
+  - segformer_b2_pruned68_ft_sizes.csv    per training-set size: runtime, validation mIoU, gain, decision
+  - segformer_b2_pruned68_ft_log.csv      runtime per epoch of the kept run, GPU
+  - segformer_b2_pruned68_ft_test.csv     the one final score on the test set (official ADE20K validation)
+./output/pruning (git-ignored): working files (pruning_target.txt with the chosen ratio, 10-90% ladder metrics, pruned models before fine-tuning, refinement runs, full logs)
 
 Locally Existings Directories:
 - ./onnx
@@ -52,7 +62,8 @@ Before running on Jetson run these scripts below and paste them /output_txt:
 ---------------------------------------------------------------
 Flow:
 
-Luke: load_model.py -> (1) prune.py -> (2) finetune.py -> export.py
+Luke: load_model.py -> scripts/run_pipeline.sh --ratio 0.68
+      (image lists -> original on validation set -> prune.py -> finetune.py (grow) -> export.py -> test set once)
 
 Nikki: load_model.py -> (1) quantization.py -> (2) export.py  -> (3) evaluate.py -> (4) distill.py -> evaluate.py
 

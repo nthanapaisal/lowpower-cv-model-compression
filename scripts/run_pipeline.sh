@@ -2,72 +2,134 @@
 # One pruning ratio, start to finish. Run on Colab or a GPU machine; this only
 # prepares the model for deployment and measurement on the Jetson.
 #
-#   prune -> finetune -> export to ONNX
+#   image lists -> original on validation set -> prune -> fine-tune (grow 1000, 2000, 3000, ...)
+#   -> export to ONNX -> one final score on the test set
 #
-#   scripts/run_pipeline.sh --ratio 0.40
-#   scripts/run_pipeline.sh --ratio auto                    # the ratio `prune.py latency` chose (results/pruning_target.txt)
-#   scripts/run_pipeline.sh --ratio 0.40 --epochs 10
-#   scripts/run_pipeline.sh --ratio 0.40 --max-steps 20     # quick smoke/timing run
-#   scripts/run_pipeline.sh --ratio 0.40 --dry-run          # print the commands only
+#   scripts/run_pipeline.sh --ratio 0.68
+#   scripts/run_pipeline.sh --ratio auto                    # the ratio `prune.py latency` chose (output/pruning/pruning_target.txt)
+#   scripts/run_pipeline.sh --ratio 0.68 --max-steps 20     # quick smoke/timing run (writes to output/pruning/smoke)
+#   scripts/run_pipeline.sh --ratio 0.68 --no-test          # stop before the test set
+#   scripts/run_pipeline.sh --ratio 0.68 --dry-run          # print the commands only
 #
-# --ratio is the pruning target (fraction of channels removed), e.g. the one
-# `prune.py latency` stopped at on the Jetson. Needs model/segformer_b2.torchscript.pt
-# (load_model.py) and the 1000-image subset in ade20k-scene-parse-150/
-# (scripts/sync_subset.sh --val: finetune.py evaluates before/after on the 2000 validation images,
-# evaluate-only, printing Top-1 and correct/total). evaluate.py is not run here: it, and all energy,
-# latency and engine measurements, belong to the Jetson.
-# Everything printed is also appended to output_txt/std_out_prune_finetune.txt.
+# Three image sets, kept apart (see training/finetune.py):
+#   training set    results/subset_train_1000.txt, then _2000.txt, _3000.txt, ... (ADE20K train, nested)
+#   validation set  results/subset_heldout_2000.txt (2,000 other ADE20K train images, never trained on)
+#   test set        the official 2,000 ADE20K validation images, scored once at the end
+# Fine-tuning starts at 1000 training images and adds --step (1000) each time with the same epochs,
+# with no fixed cap. It stops when the validation mIoU reaches 44.8%, when the next size adds less
+# than 1 point (plateau), or when no unused training images are left. The best is kept.
+#
+# Needs model/segformer_b2.torchscript.pt (load_model.py) and ADEChallengeData2016.zip in the repo
+# folder (the image lists are made once and kept; their images are copied out of the zip every run).
+#
+# Where files go:
+#   model/segformer_b2_prunedNN_ft.onnx, .pth          the model for the Jetson
+#   results/pruning_metrics_NN.txt, .csv              the six pruning metrics
+#   results/subset_*.txt                              the image lists
+#   results/pruning/segformer_b2_eval_only.csv        unpruned original on the validation set (reference)
+#   results/pruning/segformer_b2_prunedNN_ft_eval.csv     validation scores: before, after each size
+#   results/pruning/segformer_b2_prunedNN_ft_sizes.csv    per size: runtime, validation mIoU, decision
+#   results/pruning/segformer_b2_prunedNN_ft_log.csv      runtime per epoch of the kept run, GPU
+#   results/pruning/segformer_b2_prunedNN_ft_test.csv     the one test-set score
+#   results/pruning/segformer_b2_prunedNN_runtime.csv     minutes per pipeline step (prune, each eval, fine-tune, ...)
+#   output/pruning/                                    everything else (every size's model, full log)
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
 
-RATIO=""; EPOCHS=10; MAX_STEPS=""; DRY=0
+RATIO=""; EPOCHS=10; MAX_STEPS=""; DRY=0; TEST=1; ZIP="ADEChallengeData2016.zip"; STEP=1000
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --ratio)      RATIO="${2:?--ratio needs a value}"; shift 2 ;;
     --epochs)     EPOCHS="${2:?--epochs needs a value}"; shift 2 ;;
+    --step)       STEP="${2:?--step needs a value}"; shift 2 ;;
     --max-steps)  MAX_STEPS="${2:?--max-steps needs a value}"; shift 2 ;;
+    --zip)        ZIP="${2:?--zip needs a path}"; shift 2 ;;
+    --no-test)    TEST=0; shift ;;
     --dry-run)    DRY=1; shift ;;
-    -h|--help)    sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help)    sed -n '2,35p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1 (see --help)" >&2; exit 1 ;;
   esac
 done
-[[ -n "$RATIO" ]] || { echo "--ratio is required, e.g. --ratio 0.40 or --ratio auto" >&2; exit 1; }
+[[ -n "$RATIO" ]] || { echo "--ratio is required, e.g. --ratio 0.68 or --ratio auto" >&2; exit 1; }
 if [[ "$RATIO" == "auto" ]]; then   # the ratio chosen by the Jetson latency sweep
-  [[ -s results/pruning_target.txt ]] || { echo "results/pruning_target.txt not found: run prune.py latency on the Jetson (and copy results/ here) first" >&2; exit 1; }
-  RATIO="$(head -n 1 results/pruning_target.txt | tr -d '[:space:]')"
-  echo "Pruning ratio from results/pruning_target.txt: $RATIO"
+  [[ -s output/pruning/pruning_target.txt ]] || { echo "output/pruning/pruning_target.txt not found: pass --ratio 0.68" >&2; exit 1; }
+  RATIO="$(head -n 1 output/pruning/pruning_target.txt | tr -d '[:space:]')"
+  echo "Pruning ratio from output/pruning/pruning_target.txt: $RATIO"
 fi
 
 # prune.py names files segformer_b2_prunedNN, NN = round(ratio * 100), two digits
 NN=$(python3 -c "import sys; print(f'{int(round(float(sys.argv[1]) * 100)):02d}')" "$RATIO")
-MODEL_DIR="model"
-PRUNED="$MODEL_DIR/segformer_b2_pruned$NN.torchscript.pt"
-TUNED="$MODEL_DIR/segformer_b2_pruned${NN}_ft.torchscript.pt"
-LOG="output_txt/std_out_prune_finetune.txt"
+MODEL_DIR="model"                       # final model only
+OUT="output/pruning"                    # working files (git-ignored)
+RES="results/pruning"                   # requested metrics and runtime (tracked)
+MET="results"                           # pruning metrics of the chosen ratio and image lists (tracked)
+HELDOUT="$MET/subset_heldout_2000.txt"
+PRUNED="$OUT/models/segformer_b2_pruned$NN.torchscript.pt"
+TUNED="$MODEL_DIR/segformer_b2_pruned${NN}_ft"
+LOG="$OUT/std_out_prune_finetune.txt"
+RUNTIME="$RES/segformer_b2_pruned${NN}_runtime.csv"   # minutes per pipeline step
+DEVICE="$(python3 -c "import torch; print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'cpu')" 2>/dev/null || echo unknown)"
 
-FT_EXTRA=(--epochs "$EPOCHS")       # finetune.py does not export; ONNX is its own step below
-[[ -n "$MAX_STEPS" ]] && FT_EXTRA+=(--max-steps "$MAX_STEPS" --no-eval)   # timing run: no val pass
+FIRST="$MET/subset_train_1000.txt"
+FT_EXTRA=(--epochs "$EPOCHS" --model-dir "$MODEL_DIR" --list "$FIRST" --step "$STEP" --zip "$ZIP")
+EVAL_EXTRA=()
+if [[ -n "$MAX_STEPS" ]]; then          # smoke run: few images, nothing written to model/ or results/
+  FT_EXTRA+=(--max-steps "$MAX_STEPS" --eval-limit 50 --max-images 2000); EVAL_EXTRA=(--eval-limit 50); TEST=0
+  TUNED="$OUT/smoke/models/segformer_b2_pruned${NN}_ft"
+  RUNTIME="$OUT/smoke/segformer_b2_pruned${NN}_runtime.csv"
+fi
 
-step() {  # step "<title>" cmd...
+make_lists() {  # the validation set (disjoint from existing training lists) and the first training set.
+  # Existing lists are kept as they are (--reuse); their images are still copied out of the zip.
+  # finetune.py makes the larger training lists itself as it grows.
+  local existing=()
+  for f in "$MET"/subset_train_*.txt; do [[ -f "$f" ]] && existing+=("$f"); done
+  python3 training/prune.py subset --zip "$ZIP" --size 2000 --seed 0 --list "$HELDOUT" --reuse --exclude "${existing[@]}"
+  python3 training/prune.py subset --zip "$ZIP" --size 1000 --seed 0 --list "$FIRST" --reuse --exclude "$HELDOUT"
+}
+
+copy_metrics() {   # prune.py writes pruning_metrics_NN.* into $OUT; keep a copy in $MET
+  cp "$OUT/pruning_metrics_$NN.txt" "$OUT/pruning_metrics_$NN.csv" "$MET/"
+}
+
+step() {  # step "<title>" cmd...   (wall-clock time of every step goes to $RUNTIME)
   local title="$1"; shift
   echo; echo "=== $title"; echo "+ $*"
   [[ "$DRY" -eq 1 ]] && return 0
+  local start=$SECONDS
   "$@"
+  mkdir -p "$(dirname "$RUNTIME")"
+  [[ -s "$RUNTIME" ]] || echo "date_utc,step,seconds,minutes,device" > "$RUNTIME"
+  awk -v d="$(date -u +%Y-%m-%dT%H:%MZ)" -v t="$(echo "$title" | sed 's/^ *//')" -v s=$((SECONDS - start)) \
+      -v g="$DEVICE" 'BEGIN { printf "%s,\"%s\",%d,%.1f,\"%s\"\n", d, t, s, s / 60, g }' >> "$RUNTIME"
 }
 
 run() {
-  step "1/3 prune to $RATIO"                          python3 training/prune.py prune --ratios "$RATIO"
-  step "2/3 fine-tune (1000 train images) + val before/after"  python3 training/finetune.py "$PRUNED" "${FT_EXTRA[@]}"
-  step "3/3 export fine-tuned model to ONNX"           python3 training/export.py "$TUNED"
-  echo; echo "Done. Model for the Jetson:  $MODEL_DIR/segformer_b2_pruned${NN}_ft.onnx"
+  step "1/6 image lists (training sets, validation set)"  make_lists
+  step "2/6 unpruned original on the validation set (reference)" \
+       python3 training/finetune.py "$MODEL_DIR/segformer_b2.torchscript.pt" --eval-only "${EVAL_EXTRA[@]}"
+  step "3/6 prune to $RATIO"                         python3 training/prune.py prune --ratios "$RATIO" \
+                                                       --output-dir "$OUT/models" --metrics-dir "$OUT"
+  step "    keep the pruning metrics"                copy_metrics
+  step "4/6 fine-tune, growing the training set by $STEP"  python3 training/finetune.py "$PRUNED" "${FT_EXTRA[@]}"
+  step "5/6 export the kept model to ONNX"           python3 training/export.py "$TUNED.torchscript.pt"
+  if [[ "$TEST" -eq 1 ]]; then
+    step "6/6 final score on the test set (official ADE20K validation, once)" \
+         python3 training/finetune.py "$TUNED.pth" --eval-only --eval-on test
+  else
+    echo; echo "=== 6/6 test set skipped (--no-test or smoke run)"
+  fi
+  echo; echo "Done. Model for the Jetson:  $TUNED.onnx (+ .pth)"
+  echo "Metrics and runtime:          $MET/pruning_metrics_$NN.*, $RES/"
+  echo "Working files and full log:   $OUT/"
 }
 
 if [[ "$DRY" -eq 1 ]]; then
   run
 else
-  mkdir -p output_txt
-  { echo; echo "##### run_pipeline.sh --ratio $RATIO --epochs $EPOCHS $(date -u +%Y-%m-%dT%H:%MZ)"; } >> "$LOG"
+  mkdir -p "$OUT"
+  { echo; echo "##### run_pipeline.sh --ratio $RATIO --epochs $EPOCHS --step $STEP $(date -u +%Y-%m-%dT%H:%MZ)"; } >> "$LOG"
   run 2>&1 | tee -a "$LOG"
 fi
