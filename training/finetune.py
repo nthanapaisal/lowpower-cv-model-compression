@@ -207,7 +207,7 @@ def evaluate(model, device, model_path: Path, stage: str, dataset_name: str, hel
     was_training = model.training
     model.eval()
     if dataset_name == "test":
-        dataset = bl.load_evaluation_dataset(bl.DATASET_ID, num_images=limit)
+        dataset = bl.load_evaluation_dataset(bl.DATASET_ID, num_images=limit or None)   # 0 = all 2,000
     else:
         dataset = HeldOutSet(heldout_pairs[:limit] if limit else heldout_pairs)
     processor = bl._load_processor(_processor_source(model_path))
@@ -528,6 +528,8 @@ def main() -> None:
             print(f"Batch split changed to {args.batch_size} x {args.accumulate} (effective batch unchanged).",
                   flush=True)
         list_path = Path(state["next_list"])
+        if not list_path.is_file():   # saved by a session cloned into another folder: same list name in results/
+            list_path = REPO_DIR / "results" / list_path.name
         extract_list(args, list_path)
         pairs = training_pairs(root, list_path, set(heldout_names))
         print(f"Resuming an unfinished run: {len(sizes)} training-set size(s) already done "
@@ -605,8 +607,11 @@ def main() -> None:
             if p.is_file():
                 shutil.copy2(p, keep / p.name)
         print(f"An earlier {final.name} model was found; copied it (and its log/test files) to {keep}", flush=True)
+    kept_stem = Path(kept["_stem"])
+    if not Path(f"{kept_stem}.pth").is_file():   # recorded by a session cloned into another folder
+        kept_stem = work_dir / "models" / kept_stem.name
     for suffix in (".torchscript.pt", ".pth"):
-        shutil.copy2(f"{kept['_stem']}{suffix}", f"{final}{suffix}")
+        shutil.copy2(f"{kept_stem}{suffix}", f"{final}{suffix}")
     written = [write_csv(results_dir / f"{base}_ft_log.csv", kept["_log"]),
                write_csv(results_dir / f"{base}_ft_sizes.csv",
                          [{k: v for k, v in s.items() if not k.startswith("_")} for s in sizes])]
