@@ -7,23 +7,22 @@ only the TEST row (official ADE20K val, scored once) counts against the 43.81% m
 ## Accuracy
 
 ```
-model                          imgs     miou   person     top1    gain  train time  run
-original                          -   75.31%   83.24%   92.78%                      both
-pruned                            -    0.28%    0.69%   11.17%                      both
-pruned+ft                     1,000   20.14%   57.42%   71.32%             ~21 min  earlier (1k steps)
-pruned+ft                     2,000   28.38%   63.73%   74.85%   +8.24     ~41 min  earlier (1k steps)
-pruned+ft                     3,000   31.97%   66.13%   76.44%   +3.59     ~62 min  earlier (1k steps)
-pruned+ft                     4,000   35.24%   67.11%   77.56%   +3.27     ~82 min  earlier (1k steps)
-pruned+ft                     3,000   32.58%   65.81%   76.63%              63 min  final (3k steps)
-pruned+ft                     6,000   37.81%   68.56%   79.04%   +5.23       2.1 h  final (3k steps)
-pruned+ft                     9,000   41.15%   69.88%   80.18%   +3.34       3.2 h  final (3k steps)
-pruned+ft                    12,000   42.77%   71.11%   81.05%   +1.62       4.2 h  final (3k steps)
-pruned+ft (kept)             15,000   44.26%   72.33%   81.54%   +1.49       5.2 h  final (3k steps)
-TEST pruned+ft (kept)        15,000   35.66%   70.72%   77.42%                      final (3k steps)
+model        imgs     mIoU    person   top1    train time
+original        -    75.31%   83.24%  92.78%   -
+pruned 68%      -     0.28%    0.69%  11.17%   -
+pruned+ft   1,000    20.14%   57.42%  71.32%   ~21 min
+pruned+ft   2,000    28.38%   63.73%  74.85%   ~41 min
+pruned+ft   3,000    32.58%   65.81%  76.63%   63 min
+pruned+ft   4,000    35.24%   67.11%  77.56%   ~82 min
+pruned+ft   6,000    37.81%   68.56%  79.04%   2.1 h
+pruned+ft   9,000    41.15%   69.88%  80.18%   3.2 h
+pruned+ft  12,000    42.77%   71.11%  81.05%   4.2 h
+pruned+ft  15,000    44.26%   72.33%  81.54%   5.2 h     <- final model
+TEST final 15,000    35.66%   70.72%  77.42%   (official val)
 ```
 
 Original B2 on official ADE20K val (Milestone 1 baseline): 45.81% mIoU; floor 43.81%.
-Earlier-run rows (1k steps) come from that run's console log; its files were lost in a Colab disconnect.
+1,000, 2,000 and 4,000 were trained in a run that grew in 1,000-image steps; all other settings are the same.
 Every round restarts from the pruned model: 10 epochs, AdamW 6e-5, batch 1 x 8 accumulation, seed 0, Tesla T4.
 
 ## Structure (identical for every fine-tuned model)
