@@ -237,7 +237,8 @@ def evaluate(model, device, model_path: Path, stage: str, dataset_name: str, hel
 def write_csv(path: Path, rows: list[dict]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        fields = list(dict.fromkeys(k for row in rows for k in row))   # every column, first-seen order
+        writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         writer.writerows(rows)
     return path
@@ -503,19 +504,29 @@ def main() -> None:
     config = {"model": args.model.name, "first_list": args.list.name, "validation_list": args.eval_list.name,
               "epochs": args.epochs, "step": args.step, "max_images": args.max_images, "target": args.target,
               "min_gain": args.min_gain, "lr": args.lr, "weight_decay": args.weight_decay,
-              "batch_size": args.batch_size, "accumulate": args.accumulate, "seed": args.seed,
+              "effective_batch": args.batch_size * args.accumulate, "seed": args.seed,
               "eval_limit": args.eval_limit, "max_steps": args.max_steps, "no_eval": args.no_eval}
     if args.fresh and resume_dir.is_dir():
         shutil.rmtree(resume_dir)
         print("--fresh: earlier progress removed; starting from the first training set.", flush=True)
     if state_path.is_file():
         state = json.loads(state_path.read_text(encoding="utf-8"))
-        if state["config"] != config:
-            changed = sorted(k for k in config if state["config"].get(k) != config[k])
+        saved = dict(state["config"])
+        if "batch_size" in saved:   # older state files: only the effective batch (batch x accumulate) has to match
+            saved["effective_batch"] = saved.pop("batch_size") * saved.pop("accumulate")
+        if saved != config:
+            changed = sorted(k for k in config if saved.get(k) != config[k])
             raise SystemExit(f"An unfinished run with different settings is saved in {resume_dir} "
                              f"(differs in: {', '.join(changed)}). Rerun with the same settings to continue it, "
                              "or add --fresh to discard it and start over.")
         evals, sizes, previous = state["evals"], state["sizes"], state["previous"]
+        for row in sizes:          # rounds finished by older code: record the batch split they used
+            row.setdefault("batch_size", state["config"].get("batch_size"))
+            row.setdefault("accumulate", state["config"].get("accumulate"))
+        if (args.batch_size, args.accumulate) != (state["config"].get("batch_size", args.batch_size),
+                                                  state["config"].get("accumulate", args.accumulate)):
+            print(f"Batch split changed to {args.batch_size} x {args.accumulate} (effective batch unchanged).",
+                  flush=True)
         list_path = Path(state["next_list"])
         extract_list(args, list_path)
         pairs = training_pairs(root, list_path, set(heldout_names))
@@ -560,6 +571,7 @@ def main() -> None:
             torch.cuda.empty_cache()
         stop, reason = decide(miou, previous, args.target, args.min_gain, can_grow=n + args.step <= limit)
         sizes.append({"training_images": n, "epochs": args.epochs, "gpu": gpu,
+                      "batch_size": args.batch_size, "accumulate": args.accumulate,
                       "train_minutes": round(seconds / 60, 1), "seconds_per_image": round(seconds / max(seen, 1), 3),
                       "validation_miou_percent": miou,
                       "validation_person_iou_percent": None if args.no_eval else after["person_iou_percent"],

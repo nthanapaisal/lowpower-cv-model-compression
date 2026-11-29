@@ -12,6 +12,9 @@
 #   scripts/run_pipeline.sh --ratio 0.68 --start 3000 --step 3000 --max-images 18000   # 3k, 6k, ... at most 18k
 #   scripts/run_pipeline.sh --ratio 0.68 --no-test          # stop before the test set
 #   scripts/run_pipeline.sh --ratio 0.68 --fresh            # discard an unfinished run instead of continuing it
+#   scripts/run_pipeline.sh --ratio 0.68 --batch 8          # 8 images per GPU step instead of 1 (faster on Colab);
+#                                                           # 8 images per weight update either way, so a run can
+#                                                           # continue with a different --batch
 #
 # Resuming: fine-tuning saves its progress in output/pruning/resume/ (a checkpoint after every epoch, and
 # every finished round). If the session ends, run the SAME command again: it continues from the last
@@ -46,7 +49,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
 
-RATIO=""; EPOCHS=10; MAX_STEPS=""; DRY=0; TEST=1; ZIP="ADEChallengeData2016.zip"; STEP=1000; SIZE=""; START=1000; MAXIMG=""; FRESH=""
+RATIO=""; EPOCHS=10; MAX_STEPS=""; DRY=0; TEST=1; ZIP="ADEChallengeData2016.zip"; STEP=1000; SIZE=""; START=1000; MAXIMG=""; FRESH=""; BATCH=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --ratio)      RATIO="${2:?--ratio needs a value}"; shift 2 ;;
@@ -59,6 +62,7 @@ while [[ $# -gt 0 ]]; do
     --zip)        ZIP="${2:?--zip needs a path}"; shift 2 ;;
     --no-test)    TEST=0; shift ;;
     --fresh)      FRESH=1; shift ;;
+    --batch)      BATCH="${2:?--batch needs a value: 1, 2, 4 or 8}"; shift 2 ;;
     --dry-run)    DRY=1; shift ;;
     -h|--help)    sed -n '2,45p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1 (see --help)" >&2; exit 1 ;;
@@ -90,6 +94,8 @@ FIRST="$MET/subset_train_$START.txt"
 FT_EXTRA=(--epochs "$EPOCHS" --model-dir "$MODEL_DIR" --list "$FIRST" --step "$STEP" --zip "$ZIP")
 [[ -n "$MAXIMG" ]] && FT_EXTRA+=(--max-images "$MAXIMG")
 [[ -n "$FRESH" ]] && FT_EXTRA+=(--fresh)
+case "$BATCH" in 1|2|4|8) ;; *) echo "--batch must be 1, 2, 4 or 8 (effective batch stays 8)" >&2; exit 1 ;; esac
+FT_EXTRA+=(--batch-size "$BATCH" --accumulate $((8 / BATCH)))   # images per weight update stays 8
 EVAL_EXTRA=()
 if [[ -n "$MAX_STEPS" ]]; then          # smoke run: few images, nothing written to model/ or results/
   FT_EXTRA+=(--max-steps "$MAX_STEPS" --eval-limit 50); EVAL_EXTRA=(--eval-limit 50); TEST=0
