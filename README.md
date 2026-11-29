@@ -27,7 +27,8 @@ Files:
 - ./training/load_model.py to load models locally into ./model
 - ./training/prune.py prune Segformer-B2 FP32
 - ./training/finetune.py finetune on 1000 ADE20K training images, adding 1000 more each round (same epochs, no cap),
-  scored on 2000 held-out training images (the validation set); stops at 44.8% mIoU or at a plateau (no ONNX)
+  scored on 2000 held-out training images (the validation set); stops at 43.81% mIoU or at a plateau (no ONNX);
+  saves a checkpoint every epoch, so the same command resumes after a disconnect
 - ./training/export.py pruned + finetune -> onnx
 - ./training/evaluate.py evaluate models on the Jetson (S0-S4), Nikki (on main)
 - ./training/quantization.py quantize S0 - S4

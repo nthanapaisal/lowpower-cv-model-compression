@@ -8,7 +8,14 @@
 #   scripts/run_pipeline.sh --ratio 0.68
 #   scripts/run_pipeline.sh --ratio auto                    # the ratio `prune.py latency` chose (output/pruning/pruning_target.txt)
 #   scripts/run_pipeline.sh --ratio 0.68 --max-steps 20     # quick smoke/timing run (writes to output/pruning/smoke)
+#   scripts/run_pipeline.sh --ratio 0.68 --size 10000       # one fixed training set of 10,000 images, no growing
+#   scripts/run_pipeline.sh --ratio 0.68 --start 3000 --step 3000 --max-images 18000   # 3k, 6k, ... at most 18k
 #   scripts/run_pipeline.sh --ratio 0.68 --no-test          # stop before the test set
+#   scripts/run_pipeline.sh --ratio 0.68 --fresh            # discard an unfinished run instead of continuing it
+#
+# Resuming: fine-tuning saves its progress in output/pruning/resume/ (a checkpoint after every epoch, and
+# every finished round). If the session ends, run the SAME command again: it continues from the last
+# finished epoch. (Image lists, the original's score and pruning are quick and simply run again.)
 #   scripts/run_pipeline.sh --ratio 0.68 --dry-run          # print the commands only
 #
 # Three image sets, kept apart (see training/finetune.py):
@@ -16,7 +23,7 @@
 #   validation set  results/subset_heldout_2000.txt (2,000 other ADE20K train images, never trained on)
 #   test set        the official 2,000 ADE20K validation images, scored once at the end
 # Fine-tuning starts at 1000 training images and adds --step (1000) each time with the same epochs,
-# with no fixed cap. It stops when the validation mIoU reaches 44.8%, when the next size adds less
+# with no fixed cap. It stops when the validation mIoU reaches 43.81%, when the next size adds less
 # than 1 point (plateau), or when no unused training images are left. The best is kept.
 #
 # Needs model/segformer_b2.torchscript.pt (load_model.py) and ADEChallengeData2016.zip in the repo
@@ -39,17 +46,21 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
 
-RATIO=""; EPOCHS=10; MAX_STEPS=""; DRY=0; TEST=1; ZIP="ADEChallengeData2016.zip"; STEP=1000
+RATIO=""; EPOCHS=10; MAX_STEPS=""; DRY=0; TEST=1; ZIP="ADEChallengeData2016.zip"; STEP=1000; SIZE=""; START=1000; MAXIMG=""; FRESH=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --ratio)      RATIO="${2:?--ratio needs a value}"; shift 2 ;;
     --epochs)     EPOCHS="${2:?--epochs needs a value}"; shift 2 ;;
     --step)       STEP="${2:?--step needs a value}"; shift 2 ;;
+    --size)       SIZE="${2:?--size needs a value, e.g. 10000}"; shift 2 ;;
+    --start)      START="${2:?--start needs a value, e.g. 3000}"; shift 2 ;;
+    --max-images) MAXIMG="${2:?--max-images needs a value, e.g. 18000}"; shift 2 ;;
     --max-steps)  MAX_STEPS="${2:?--max-steps needs a value}"; shift 2 ;;
     --zip)        ZIP="${2:?--zip needs a path}"; shift 2 ;;
     --no-test)    TEST=0; shift ;;
+    --fresh)      FRESH=1; shift ;;
     --dry-run)    DRY=1; shift ;;
-    -h|--help)    sed -n '2,35p' "$0"; exit 0 ;;
+    -h|--help)    sed -n '2,45p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1 (see --help)" >&2; exit 1 ;;
   esac
 done
@@ -73,11 +84,16 @@ LOG="$OUT/std_out_prune_finetune.txt"
 RUNTIME="$RES/segformer_b2_pruned${NN}_runtime.csv"   # minutes per pipeline step
 DEVICE="$(python3 -c "import torch; print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'cpu')" 2>/dev/null || echo unknown)"
 
-FIRST="$MET/subset_train_1000.txt"
+BASE_LIST="$MET/subset_train_1000.txt"
+[[ -n "$SIZE" ]] && { START="$SIZE"; MAXIMG="$SIZE"; }   # --size N: a single training set of N images
+FIRST="$MET/subset_train_$START.txt"
 FT_EXTRA=(--epochs "$EPOCHS" --model-dir "$MODEL_DIR" --list "$FIRST" --step "$STEP" --zip "$ZIP")
+[[ -n "$MAXIMG" ]] && FT_EXTRA+=(--max-images "$MAXIMG")
+[[ -n "$FRESH" ]] && FT_EXTRA+=(--fresh)
 EVAL_EXTRA=()
 if [[ -n "$MAX_STEPS" ]]; then          # smoke run: few images, nothing written to model/ or results/
-  FT_EXTRA+=(--max-steps "$MAX_STEPS" --eval-limit 50 --max-images 2000); EVAL_EXTRA=(--eval-limit 50); TEST=0
+  FT_EXTRA+=(--max-steps "$MAX_STEPS" --eval-limit 50); EVAL_EXTRA=(--eval-limit 50); TEST=0
+  [[ -z "$SIZE" ]] && FT_EXTRA+=(--max-images $((START + STEP)))   # smoke run: at most two rounds (the later flag wins)
   TUNED="$OUT/smoke/models/segformer_b2_pruned${NN}_ft"
   RUNTIME="$OUT/smoke/segformer_b2_pruned${NN}_runtime.csv"
 fi
@@ -88,7 +104,11 @@ make_lists() {  # the validation set (disjoint from existing training lists) and
   local existing=()
   for f in "$MET"/subset_train_*.txt; do [[ -f "$f" ]] && existing+=("$f"); done
   python3 training/prune.py subset --zip "$ZIP" --size 2000 --seed 0 --list "$HELDOUT" --reuse --exclude "${existing[@]}"
-  python3 training/prune.py subset --zip "$ZIP" --size 1000 --seed 0 --list "$FIRST" --reuse --exclude "$HELDOUT"
+  python3 training/prune.py subset --zip "$ZIP" --size 1000 --seed 0 --list "$BASE_LIST" --reuse --exclude "$HELDOUT"
+  if [[ "$START" != 1000 ]]; then   # first training set: keeps the 1,000, adds the rest, never the validation set
+    python3 training/prune.py subset --zip "$ZIP" --size "$START" --seed 0 --list "$FIRST" --reuse \
+      --exclude "$HELDOUT" --include "$BASE_LIST"
+  fi
 }
 
 copy_metrics() {   # prune.py writes pruning_metrics_NN.* into $OUT; keep a copy in $MET
@@ -114,7 +134,7 @@ run() {
   step "3/6 prune to $RATIO"                         python3 training/prune.py prune --ratios "$RATIO" \
                                                        --output-dir "$OUT/models" --metrics-dir "$OUT"
   step "    keep the pruning metrics"                copy_metrics
-  step "4/6 fine-tune, growing the training set by $STEP"  python3 training/finetune.py "$PRUNED" "${FT_EXTRA[@]}"
+  step "4/6 fine-tune $([[ -n "$SIZE" ]] && echo "on $SIZE training images" || echo "from $START, growing by $STEP${MAXIMG:+ up to $MAXIMG}")"  python3 training/finetune.py "$PRUNED" "${FT_EXTRA[@]}"
   step "5/6 export the kept model to ONNX"           python3 training/export.py "$TUNED.torchscript.pt"
   if [[ "$TEST" -eq 1 ]]; then
     step "6/6 final score on the test set (official ADE20K validation, once)" \

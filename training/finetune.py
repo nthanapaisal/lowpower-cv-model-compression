@@ -25,7 +25,7 @@ Growth rule (fixed before any run, validation set only). Start with --list (1000
 --step (1000) more each time, with no fixed cap; the next list keeps every image of the one before
 and adds a stratified sample of unused training images (needs ADEChallengeData2016.zip). Every size
 starts from the same pruned model, with the same epochs and settings. After each size:
-    validation mIoU >= --target (44.8)                -> stop, target reached
+    validation mIoU >= --target (43.81)               -> stop, target reached
     gain over the previous size < --min-gain (1.0 pt) -> stop, plateau: more data is not helping
     no unused training images left (or --max-images)  -> stop
 The model kept is the one with the highest validation mIoU (the smaller set on a tie).
@@ -279,8 +279,25 @@ def seed_everything(seed: int) -> None:
     torch.manual_seed(seed)
 
 
-def train_once(model_path: Path, pairs, preprocessing: dict, args, device, gpu: str):
-    """Fine-tune a fresh copy of the pruned model on `pairs`. Returns (model, log, seconds, images seen)."""
+def _rng_state(device) -> dict:
+    return {"python": random.getstate(), "numpy": np.random.get_state(), "torch": torch.get_rng_state(),
+            "cuda": torch.cuda.get_rng_state_all() if device.type == "cuda" else None}
+
+
+def _set_rng_state(state: dict, device) -> None:
+    random.setstate(state["python"])
+    np.random.set_state(state["numpy"])
+    torch.set_rng_state(state["torch"].cpu())
+    if device.type == "cuda" and state.get("cuda") is not None:
+        torch.cuda.set_rng_state_all([s.cpu() for s in state["cuda"]])
+
+
+def train_once(model_path: Path, pairs, preprocessing: dict, args, device, gpu: str, checkpoint: Path | None = None):
+    """Fine-tune a fresh copy of the pruned model on `pairs`. Returns (model, log, seconds, images seen).
+
+    With `checkpoint`, the model, optimizer, learning-rate schedule and random state are saved after every
+    epoch; if that file already exists (the session ended mid-round), training continues after its last epoch.
+    """
     model = torch.jit.load(str(model_path), map_location=device)
     model.train()
     parameters = [p for p in model.parameters() if p.requires_grad]
@@ -296,9 +313,18 @@ def train_once(model_path: Path, pairs, preprocessing: dict, args, device, gpu: 
     schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda step: max(0.0, 1 - step / total_updates))
     criterion = nn.CrossEntropyLoss(ignore_index=IGNORE)
 
-    log, seen, started = [], 0, time.time()
+    log, seen, first_epoch, elapsed = [], 0, 1, 0.0
+    if checkpoint is not None and checkpoint.is_file():
+        saved = torch.load(str(checkpoint), map_location=device, weights_only=False)
+        model.load_state_dict(saved["model"])
+        optimizer.load_state_dict(saved["optimizer"])
+        schedule.load_state_dict(saved["schedule"])
+        _set_rng_state(saved["rng"], device)
+        log, seen, first_epoch, elapsed = saved["log"], saved["seen"], saved["epoch"] + 1, saved["elapsed"]
+        print(f"Resuming from {checkpoint.name}: {saved['epoch']} of {args.epochs} epochs already done.", flush=True)
+    started = time.time() - elapsed
     optimizer.zero_grad(set_to_none=True)
-    for epoch in range(1, args.epochs + 1):
+    for epoch in range(first_epoch, args.epochs + 1):
         running, batches, epoch_start = 0.0, 0, time.time()
         for pixels, labels in loader:
             pixels, labels = pixels.to(device, non_blocking=True), labels.to(device, non_blocking=True)
@@ -328,6 +354,13 @@ def train_once(model_path: Path, pairs, preprocessing: dict, args, device, gpu: 
                     "epoch_minutes": round((time.time() - epoch_start) / 60, 2),
                     "total_minutes": round((time.time() - started) / 60, 2)})
         print(f"Epoch {epoch}: loss {log[-1]['train_loss']}, {log[-1]['epoch_minutes']} min", flush=True)
+        if checkpoint is not None:   # written to a temporary file first, so a cut-off save never replaces a good one
+            checkpoint.parent.mkdir(parents=True, exist_ok=True)
+            partial = checkpoint.with_suffix(".tmp")
+            torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(),
+                        "schedule": schedule.state_dict(), "rng": _rng_state(device), "epoch": epoch,
+                        "seen": seen, "log": log, "elapsed": time.time() - started}, str(partial))
+            partial.replace(checkpoint)
         if seen >= total_images:
             break
     return model, log, time.time() - started, seen
@@ -340,7 +373,7 @@ def decide(miou, previous, target: float, min_gain: float, can_grow: bool) -> tu
     if miou is not None and previous is not None and miou - previous < min_gain:
         return True, f"plateau: gain {miou - previous:+.2f} points < {min_gain:.2f}, more data is not helping"
     if not can_grow:
-        return True, "no more training images to add"
+        return True, "training-set size limit reached (--max-images or all unused training images)"
     return False, "no evaluation (timing run): next size" if miou is None else \
         "below target and still improving: next size"
 
@@ -357,6 +390,13 @@ def next_list(args, size: int, previous: Path | None, heldout_list: Path) -> Pat
     prune.run_subset(args.zip, size, args.seed, args.data, path, None, exclude=[heldout_list],
                      include=[previous] if previous else None, reuse=True)
     return path
+
+
+def extract_list(args, path: Path) -> None:
+    """Copy the images of an existing list out of the zip (a resumed run on a new machine needs them again)."""
+    import prune
+    if args.zip.is_file():
+        prune.run_subset(args.zip, 0, args.seed, args.data, path, None, reuse=True)
 
 
 def training_pool(args) -> int:
@@ -403,8 +443,8 @@ def main() -> None:
                         help="ADE20K zip, for making the larger training lists")
     parser.add_argument("--eval-list", type=Path, default=HELDOUT_LIST,
                         help="validation set: held-out training images, never trained on")
-    parser.add_argument("--target", type=float, default=44.8,
-                        help="stop when validation mIoU reaches this (43.81 floor + about 1 point of margin)")
+    parser.add_argument("--target", type=float, default=43.81,
+                        help="stop when validation mIoU reaches this (the project's 43.81%% floor)")
     parser.add_argument("--min-gain", type=float, default=1.0,
                         help="stop when the next size adds fewer mIoU points than this")
     parser.add_argument("--epochs", type=int, default=10, help="fixed for every training-set size")
@@ -426,6 +466,8 @@ def main() -> None:
     parser.add_argument("--eval-on", choices=["validation", "test"], default="validation",
                         help="with --eval-only: the held-out validation set, or the test set (once, final model)")
     parser.add_argument("--force", action="store_true", help="allow a second test-set score (see --eval-on)")
+    parser.add_argument("--fresh", action="store_true",
+                        help="discard an unfinished run saved in output/pruning/resume/ and start over")
     args = parser.parse_args()
 
     seed_everything(args.seed)
@@ -454,18 +496,55 @@ def main() -> None:
           f"Validation set: {len(heldout)} held-out images ({args.eval_list.name}).", flush=True)
 
     base = args.model.name.replace(".torchscript.pt", "")
-    evals = []
-    if not args.no_eval:
-        pruned = torch.jit.load(str(args.model), map_location=device)
-        evals.append(evaluate(pruned, device, args.model, "before fine-tuning", "validation", heldout,
-                              args.eval_limit))
-        del pruned
-    sizes, previous, list_path, pairs = [], None, args.list, first
-    while True:
+    # Resume: the run's progress is kept in output/pruning/resume/ (finished rounds in a JSON file, the round in
+    # progress in a checkpoint saved every epoch). Running the same command again continues where it stopped.
+    resume_dir = work_dir / "resume"
+    state_path = resume_dir / f"{base}_ft_state.json"
+    config = {"model": args.model.name, "first_list": args.list.name, "validation_list": args.eval_list.name,
+              "epochs": args.epochs, "step": args.step, "max_images": args.max_images, "target": args.target,
+              "min_gain": args.min_gain, "lr": args.lr, "weight_decay": args.weight_decay,
+              "batch_size": args.batch_size, "accumulate": args.accumulate, "seed": args.seed,
+              "eval_limit": args.eval_limit, "max_steps": args.max_steps, "no_eval": args.no_eval}
+    if args.fresh and resume_dir.is_dir():
+        shutil.rmtree(resume_dir)
+        print("--fresh: earlier progress removed; starting from the first training set.", flush=True)
+    if state_path.is_file():
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        if state["config"] != config:
+            changed = sorted(k for k in config if state["config"].get(k) != config[k])
+            raise SystemExit(f"An unfinished run with different settings is saved in {resume_dir} "
+                             f"(differs in: {', '.join(changed)}). Rerun with the same settings to continue it, "
+                             "or add --fresh to discard it and start over.")
+        evals, sizes, previous = state["evals"], state["sizes"], state["previous"]
+        list_path = Path(state["next_list"])
+        extract_list(args, list_path)
+        pairs = training_pairs(root, list_path, set(heldout_names))
+        print(f"Resuming an unfinished run: {len(sizes)} training-set size(s) already done "
+              f"({', '.join(str(s['training_images']) for s in sizes) or 'none'}); next: {list_path.name}.", flush=True)
+    else:
+        evals = []
+        if not args.no_eval:
+            pruned = torch.jit.load(str(args.model), map_location=device)
+            evals.append(evaluate(pruned, device, args.model, "before fine-tuning", "validation", heldout,
+                                  args.eval_limit))
+            del pruned
+        sizes, previous, list_path, pairs = [], None, args.list, first
+
+    def save_state(next_list: Path) -> None:
+        resume_dir.mkdir(parents=True, exist_ok=True)
+        partial = state_path.with_suffix(".tmp")
+        partial.write_text(json.dumps({"config": config, "evals": evals, "sizes": sizes, "previous": previous,
+                                       "next_list": str(next_list)}, indent=1), encoding="utf-8")
+        partial.replace(state_path)
+
+    save_state(list_path)
+    done_already = bool(sizes) and sizes[-1].get("_stop")
+    while not done_already:
         n = len(pairs)
         print(f"\n--- training set {len(sizes) + 1}: {n} images ({list_path.name})", flush=True)
         seed_everything(args.seed)     # same start for every size, so only the data differs
-        model, log, seconds, seen = train_once(args.model, pairs, preprocessing, args, device, gpu)
+        checkpoint = resume_dir / f"{base}_ft{n}_checkpoint.pt"
+        model, log, seconds, seen = train_once(args.model, pairs, preprocessing, args, device, gpu, checkpoint)
         stem = work_dir / "models" / f"{base}_ft{n}"
         stem.parent.mkdir(parents=True, exist_ok=True)
         write_csv(work_dir / f"{stem.name}_log.csv", log)
@@ -485,17 +564,20 @@ def main() -> None:
                       "validation_miou_percent": miou,
                       "validation_person_iou_percent": None if args.no_eval else after["person_iou_percent"],
                       "gain_points": None if miou is None or previous is None else round(miou - previous, 3),
-                      "decision": reason, "kept": False, "_stem": stem, "_log": log})
+                      "decision": reason, "kept": False, "_stem": str(stem), "_log": log, "_stop": stop})
         write_csv(results_dir / f"{base}_ft_sizes.csv",            # kept up to date, in case the session ends
                   [{k: v for k, v in s.items() if not k.startswith("_")} for s in sizes])
         if evals:
             write_csv(results_dir / f"{base}_ft_eval.csv", evals)
         print(f"Decision after {n} images: {reason}", flush=True)
+        if not stop:
+            previous = miou
+            list_path = next_list(args, n + args.step, list_path, args.eval_list)
+            pairs = training_pairs(root, list_path, set(heldout_names))
+        save_state(list_path)          # round finished: recorded before its checkpoint is removed
+        checkpoint.unlink(missing_ok=True)
         if stop:
             break
-        previous = miou
-        list_path = next_list(args, n + args.step, list_path, args.eval_list)
-        pairs = training_pairs(root, list_path, set(heldout_names))
 
     scored = [s for s in sizes if s["validation_miou_percent"] is not None]
     kept = max(scored, key=lambda s: (s["validation_miou_percent"], -s["training_images"])) if scored else sizes[-1]
@@ -528,6 +610,7 @@ def main() -> None:
               "unpruned model, or a lower pruning ratio. Decide on the validation set, not the test set.", flush=True)
     for path in [Path(f"{final}.torchscript.pt"), Path(f"{final}.pth")] + written:
         print(f"Saved {path}")
+    shutil.rmtree(resume_dir, ignore_errors=True)   # run complete: nothing left to resume
 
 
 if __name__ == "__main__":
