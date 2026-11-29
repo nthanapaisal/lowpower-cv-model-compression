@@ -1,0 +1,2 @@
+stage,model,set,images,top1_pixel_accuracy_percent,correct_pixels,labeled_pixels,mean_iou_percent,person_iou_percent,eval_minutes,device
+final,segformer_b2_pruned68_ft.pth,test,2000,77.42,346921918,448102043,35.657,70.717,1.42,Tesla T4
