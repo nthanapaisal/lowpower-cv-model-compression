@@ -34,6 +34,7 @@ model: 10 epochs, AdamW 6e-5, batch 1 x 8 accumulation, seed 0, Tesla T4.
 |---|---|---|
 | params | 27,461,974 | 16,561,075 |
 | MACs (512x512) | 62.34 G | 18.05 G |
+| GFLOPs (512x512, MAC count as in SegFormer paper / proposal) | 62.34 | 18.05 |
 | file size | 104.9 MiB | 63.3 MiB |
 | channels kept | 20,480 | 6,557 of 20,480 |
 | sparsity | - | 39.7% of params, 68.0% of channels, 71.0% of MACs removed |
