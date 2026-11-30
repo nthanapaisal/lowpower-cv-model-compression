@@ -38,7 +38,7 @@ model: 10 epochs, AdamW 6e-5, batch 1 x 8 accumulation, seed 0, Tesla T4.
 | channels kept | 20,480 | 6,557 of 20,480 |
 | sparsity | - | 39.7% of params, 68.0% of channels, 71.0% of MACs removed |
 
-Layers changed per block: see results/pruning_metrics_68.txt.
+Layers changed per block: see pruning_metrics_68.txt (same folder).
 
 ## Latency (Jetson Orin Nano, 15 W, TensorRT FP32, 3 sessions x 1,000 runs,60 s cooldown)
 

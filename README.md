@@ -35,17 +35,14 @@ Files:
 - ./training/distill.py
 
 ./model (git-ignored except the final pruned model): the pruned + fine-tuned ONNX and .pth for the Jetson
-./results: subset_train_<N>.txt (training sets, 1000 and up), subset_heldout_2000.txt (validation set: held-out
-  training images), pruning_metrics_68.* (six pruning metrics of the chosen 68% model)
-./results/pruning: what the pruning stage hands over
-  - pruned_latency.csv, pruned_latency_68_confirm.csv   Jetson P99 latency (3 sessions, spread)
-  - segformer_b2_eval_only.csv            unpruned original on the validation set (reference)
-  - segformer_b2_pruned68_ft_eval.csv     validation set: Top-1, correct/total, mIoU before and after each size
-  - segformer_b2_pruned68_ft_sizes.csv    per training-set size: runtime, validation mIoU, gain, decision
-  - segformer_b2_pruned68_ft_log.csv      runtime per epoch of the kept run, GPU
-  - segformer_b2_pruned68_ft_summary.csv  mIoU and person IoU: base, pruned, pruned + fine-tuned
-  - segformer_b2_pruned68_ft_test.csv     the one final score on the test set (official ADE20K validation)
-  (every score file also has the person IoU, the class that matters for the security camera)
+./results/pruning-finetuning: everything the pruning + fine-tuning stage hands over
+  - segformer_b2_pruned68_all_results.md/.csv  accuracy per training-set size, structure (params, MACs),
+                                                Jetson latency sweep (10-90%, 62-68%), runtime per step
+  - segformer_b2_pruned68_ft_test.csv          the one final score on the test set (official ADE20K validation)
+  - pruning_metrics_68.txt/.csv                six pruning metrics of the chosen 68% model, layers changed per block
+  - subset_train_1000.txt, subset_train_15000.txt   training sets (first and final size)
+  - subset_heldout_2000.txt                    validation set (held-out training images)
+  (every score also has the person IoU, the class that matters for the security camera)
 ./output/pruning (git-ignored): working files (pruning_target.txt with the chosen ratio, 10-90% ladder metrics, pruned models before fine-tuning, refinement runs, full logs)
 
 Locally Existings Directories:
