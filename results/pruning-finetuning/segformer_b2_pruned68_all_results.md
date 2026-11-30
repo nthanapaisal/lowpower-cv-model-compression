@@ -20,11 +20,13 @@ pruned+ft   6,000    37.81%   68.56%  79.04%   2.1 h
 pruned+ft   9,000    41.15%   69.88%  80.18%   3.2 h
 pruned+ft  12,000    42.77%   71.11%  81.05%   4.2 h
 pruned+ft  15,000    44.26%   72.33%  81.54%   5.2 h     <- final model
+TEST original   -    45.81%   76.75%  81.68%   (official val, baseline)
 TEST final 15,000    35.66%   70.72%  77.42%   (official val)
 ```
 
-Original B2 on official ADE20K val (Milestone 1 baseline): 45.81% mIoU; floor
-43.81%. 1,000, 2,000 and 4,000 were trained in a run that grew in 1,000-image
+Original B2 on official ADE20K val (Milestone 1 baseline): 45.81% mIoU (floor
+43.81%), 76.75% person IoU (threshold 74.75%, same 2-point rule; set after the
+compressed results were known, so it is a secondary criterion). 1,000, 2,000 and 4,000 were trained in a run that grew in 1,000-image
 steps; all other settings are the same. Every round restarts from the pruned
 model: 10 epochs, AdamW 6e-5, batch 1 x 8 accumulation, seed 0, Tesla T4.
 
