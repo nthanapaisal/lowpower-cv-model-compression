@@ -1,0 +1,15 @@
+/course-data/lab1/lab1_trt.py:219: DeprecationWarning: Use Deprecated in TensorRT 10.1. Superseded by explicit quantization. instead.
+  config.int8_calibrator = calibrator
+TensorRT version: 10.11.0.33
+ONNX: /workspace/onnx/S30.onnx
+ONNX SHA-256: 1b93bc23bde2ac442c115ff86901eb9fe6ea2159cedc0f869d07db07f0d6b8f3
+Calibrator: IInt8EntropyCalibrator2
+Calibration images: 500 (batch size 1)
+Calibration cache: /workspace/onnx/S30.onnx.1b93bc23bde2ac442c115ff86901eb9fe6ea2159cedc0f869d07db07f0d6b8f3.calib.cache
+Calibration cache mode: no cache; calibration required
+Building TensorRT engine; use an idle measurement board.
+Engine: /workspace/S30-INT8.engine
+Engine size: 3.008 MiB (3154020 bytes)
+Precision requested: INT8
+Calibration result: ran calibration and wrote a new cache
+Calibration cache exists: True

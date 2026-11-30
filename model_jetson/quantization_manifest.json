@@ -1,0 +1,52 @@
+{
+  "stages": {
+    "S0": {
+      "source_onnx": "/workspace/project/model/segformer_b2.onnx",
+      "engine": "/workspace/project/model/s0_fp16.engine",
+      "precision": "fp16",
+      "build_info": "/workspace/project/model/s0_fp16.build.json",
+      "layer_report_csv": "/workspace/project/model/s0_fp16.layers.csv",
+      "calibration_images": 0,
+      "engine_build_seconds": 712.598
+    },
+    "S1": {
+      "source_onnx": "/workspace/project/model/segformer_b2.onnx",
+      "engine": "/workspace/project/model/s1_int8.engine",
+      "precision": "int8",
+      "build_info": "/workspace/project/model/s1_int8.build.json",
+      "layer_report_csv": "/workspace/project/model/s1_int8.layers.csv",
+      "calibration_images": 1000,
+      "engine_build_seconds": 823.098
+    },
+    "S2": {
+      "source_onnx": "/workspace/project/model/segformer_b2_pruned68_ft.onnx",
+      "engine": "/workspace/project/model/s2_fp16.engine",
+      "precision": "fp16",
+      "build_info": "/workspace/project/model/s2_fp16.build.json",
+      "layer_report_csv": "/workspace/project/model/s2_fp16.layers.csv",
+      "calibration_images": 0,
+      "engine_build_seconds": 261.454
+    },
+    "S3": {
+      "source_onnx": "/workspace/project/model/segformer_b2_pruned68_ft.onnx",
+      "engine": "/workspace/project/model/s3_int8.engine",
+      "precision": "int8",
+      "build_info": "/workspace/project/model/s3_int8.build.json",
+      "layer_report_csv": "/workspace/project/model/s3_int8.layers.csv",
+      "calibration_images": 1000,
+      "engine_build_seconds": 1965.045
+    }
+  },
+  "last_build_run": {
+    "model": "pruned",
+    "source_onnx": "/workspace/project/model/segformer_b2_pruned68_ft.onnx",
+    "stages": [
+      "S2",
+      "S3"
+    ],
+    "started_at_utc": "2026-11-30T00:51:18+00:00",
+    "finished_at_utc": "2026-11-30T01:28:34+00:00",
+    "total_elapsed_seconds": 2236.077,
+    "total_engine_build_seconds": 2226.499
+  }
+}

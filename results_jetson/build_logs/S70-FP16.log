@@ -1,0 +1,7 @@
+TensorRT version: 10.11.0.33
+ONNX: /workspace/onnx/S70.onnx
+ONNX SHA-256: 5c87c1c5f1a69878f38f982ff6bb607ad435ce7b1224c4c1debac66fe9cee4d3
+Building TensorRT engine; use an idle measurement board.
+Engine: /workspace/S70-FP16.engine
+Engine size: 2.552 MiB (2676148 bytes)
+Precision requested: FP16

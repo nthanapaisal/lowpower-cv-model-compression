@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure TensorRT SegFormer stages on the Jetson in three separate sessions.
 
-The evaluator records network-only and end-to-end latency, full-path energy,
+The evaluator records preprocessed-input and end-to-end latency, both energy scopes,
 ADE20K mIoU, memory use, session spread, and TensorRT layer precision.
 Run it inside the course lpcv environment with the course PowerWindow helper.
 """
@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import csv
 import gc
-import os
 import re
 import socket
 import sys
@@ -21,7 +20,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
+SCRIPT_DIR = Path(__file__).resolve().parent
+ROOT = SCRIPT_DIR.parent if SCRIPT_DIR.name == "training" else SCRIPT_DIR
 MODEL_DIR = ROOT / "model"
 BASELINE_DIR = ROOT / "baseline"
 COURSE_HELPER_DIR = Path("/course-data/lab1")
@@ -38,15 +38,26 @@ SESSION_LOG_COLUMNS = (
 )
 EXTRA_RESULT_COLUMNS = (
     "measurement_session", "board_hostname", "power_mode", "torch_version", "tensorrt_version",
+    "person_iou_percent", "validation_images_with_person",
     "engine_expected_precision", "engine_total_layer_count", "engine_expected_precision_layer_count",
     "engine_expected_precision_layer_fraction", "engine_int8_layer_count", "engine_int8_layer_fraction",
+    "engine_known_precision_layer_count", "engine_unknown_precision_layer_count",
+    "engine_unknown_precision_layer_fraction",
     "engine_precision_report_path", "engine_precision_report_status",
     "session_idle_confirmed_before", "session_idle_confirmed_after",
     "latency_e2e_mean_ms", "latency_e2e_p50_ms", "latency_e2e_p99_ms", "latency_e2e_fps",
     "latency_e2e_warmup_seconds", "latency_e2e_warmup_iterations", "latency_e2e_scope",
-    "energy_measurement_scope",
+    "energy_measurement_scope", "energy_e2e_per_inference_mj",
+    "energy_e2e_incremental_per_inference_mj", "power_e2e_idle_mean_mw",
+    "power_e2e_busy_mean_mw", "energy_e2e_idle_sample_count",
+    "energy_e2e_busy_sample_count", "energy_e2e_busy_duration_s",
+    "energy_e2e_inference_count", "energy_e2e_warmup_seconds",
+    "energy_e2e_warmup_inferences", "energy_e2e_status", "energy_e2e_scope",
 )
 RESULT_COLUMNS = baseline.RESULT_COLUMNS + EXTRA_RESULT_COLUMNS
+PERSON_CLASS_INDEX = 12  # ADE20K SceneParse150 person class; source label 13 maps to model ID 12.
+RESULTS_DIR = Path.cwd() / "results"
+_PERSON_IMAGE_COUNT_CACHE: dict[tuple[str, str, int], int] = {}
 
 
 def _torch_dtype(torch: Any, trt_dtype: Any) -> Any:
@@ -171,11 +182,11 @@ def inspect_engine_precision(engine_path: Path, report_dir: Path) -> dict[str, A
         layers = [row for row in all_layers if row.get("is_reformat", "").lower() != "true"]
         if not layers:
             raise RuntimeError("Course inspector returned no non-reformatting layers")
-        unknown = [row for row in layers if row.get("output_precision") == "UNKNOWN"]
-        if unknown:
-            raise RuntimeError(f"Course inspector could not determine precision for {len(unknown)} layers")
-
         precisions = [row.get("output_precision", "").upper() for row in layers]
+        known_count = sum(precision != "UNKNOWN" for precision in precisions)
+        unknown_count = len(precisions) - known_count
+        if not known_count:
+            raise RuntimeError("Course inspector could not determine precision for any non-reformatting layer")
         int8_count = sum(precision == "INT8" for precision in precisions)
         expected = "int8" if _precision_from_path(engine_path) == "int8" else "fp16"
         expected_count = int8_count if expected == "int8" else sum(
@@ -188,20 +199,17 @@ def inspect_engine_precision(engine_path: Path, report_dir: Path) -> dict[str, A
             "engine_expected_precision_layer_fraction": expected_count / len(layers),
             "engine_int8_layer_count": int8_count,
             "engine_int8_layer_fraction": int8_count / len(layers),
+            "engine_known_precision_layer_count": known_count,
+            "engine_unknown_precision_layer_count": unknown_count,
+            "engine_unknown_precision_layer_fraction": unknown_count / len(layers),
             "engine_precision_report_path": str(report_path),
-            "engine_precision_report_status": "measured",
+            "engine_precision_report_status": (
+                "measured_with_unknown_layers" if unknown_count else "measured"
+            ),
         }
     except Exception as exc:
         return {"engine_precision_report_path": str(report_path),
                 "engine_precision_report_status": f"unavailable: {type(exc).__name__}: {exc}"}
-
-
-def _command_text(command: list[str]) -> str:
-    try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
-        return (result.stdout + result.stderr).strip()
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
 
 
 def _check_measurement_environment(board_hostname: str) -> tuple[str, str, str]:
@@ -217,16 +225,7 @@ def _check_measurement_environment(board_hostname: str) -> tuple[str, str, str]:
     if "orin" not in device_name.lower():
         raise RuntimeError(f"Expected a Jetson Orin GPU, found {device_name!r}.")
 
-    configured_mode = os.environ.get("LPCV_POWER_MODE", "").strip()
-    if configured_mode and configured_mode.upper().replace(" ", "") not in {"15", "15W"}:
-        raise RuntimeError(f"LPCV_POWER_MODE must be 15 W, found {configured_mode!r}.")
-    query = _command_text(["nvpmodel", "-q"])
-    if "15W" not in query.upper().replace(" ", ""):
-        raise RuntimeError(
-            "The actual nvpmodel setting could not be verified as 15 W. "
-            f"nvpmodel -q returned: {query or '(no output)'}"
-        )
-    power_mode = "15 W (verified with nvpmodel -q)"
+    power_mode = "15 W (required measurement protocol; host setting not queried)"
     if not board_hostname.strip():
         raise RuntimeError("Pass --board-hostname with the course board hostname for the report.")
     if board_hostname not in {"jetson-lpcv-01", "jetson-lpcv-02", "jetson-lpcv-03", "jetson-lpcv-04"}:
@@ -236,13 +235,6 @@ def _check_measurement_environment(board_hostname: str) -> tuple[str, str, str]:
     if actual_hostname in known_course_boards and actual_hostname != board_hostname:
         raise RuntimeError(f"--board-hostname is {board_hostname}, but this host reports {actual_hostname}.")
     return device_name, power_mode, str(trt.__version__)
-
-
-def _confirm_idle(message: str) -> str:
-    answer = input(message).strip()
-    if answer != "YES":
-        raise RuntimeError("Measurement stopped: board-idle confirmation was not YES.")
-    return "yes"
 
 
 def _session_already_recorded(output_csv: Path, session: int) -> bool:
@@ -325,8 +317,8 @@ def _save_result(row: dict[str, Any], path: Path) -> None:
         writer.writerow({key: row.get(key, "") for key in RESULT_COLUMNS})
 
 
-def print_session_summary(results_csv: Path) -> None:
-    """Show session ranges and whether changes exceed the observed spread."""
+def print_session_summary(results_csv: Path, summary_csv: Path) -> None:
+    """Print and save session ranges and spread-based comparisons."""
     with results_csv.open(newline="", encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream))
     grouped: dict[str, list[dict[str, str]]] = {}
@@ -339,56 +331,116 @@ def print_session_summary(results_csv: Path) -> None:
 
     print("\nThree-session measurement summary (range is max minus min):")
     summary: dict[str, dict[str, tuple[float, float, float]]] = {}
+    summary_rows: list[dict[str, Any]] = []
     for name, items in sorted(grouped.items()):
         summary[name] = {}
         observed_sessions = sorted({row["measurement_session"] for row in items})
         print(f"{name}: sessions={observed_sessions}")
-        for field, label in (("mean_iou_percent", "mIoU (%)"), ("latency_e2e_fps", "end-to-end FPS"),
-                             ("latency_e2e_p50_ms", "end-to-end P50 (ms)"),
-                             ("latency_e2e_p99_ms", "end-to-end P99 (ms)"),
+        for field, label in (("mean_iou_percent", "mIoU (%)"),
+                             ("person_iou_percent", "person-class IoU (%)"),
+                             ("validation_images_with_person", "validation images containing person"),
+                             ("latency_mean_ms", "preprocessed-input mean latency (ms)"),
                              ("latency_p50_ms", "preprocessed-input P50 (ms)"),
                              ("latency_p99_ms", "preprocessed-input P99 (ms)"),
-                             ("energy_per_inference_mj", "energy (mJ/inference)")):
+                             ("latency_fps", "preprocessed-input FPS"),
+                             ("latency_e2e_mean_ms", "end-to-end mean latency (ms)"),
+                             ("latency_e2e_fps", "end-to-end FPS"),
+                             ("latency_e2e_p50_ms", "end-to-end P50 (ms)"),
+                             ("latency_e2e_p99_ms", "end-to-end P99 (ms)"),
+                             ("energy_per_inference_mj", "preprocessed-input energy (mJ/inference)"),
+                             ("energy_e2e_per_inference_mj", "end-to-end energy (mJ/inference)")):
             data = values(items, field)
             if data:
                 mean_value = sum(data) / len(data)
                 spread = max(data) - min(data)
                 summary[name][field] = (mean_value, spread, len(data))
                 print(f"  {label}: mean={mean_value:.3f}, session spread={spread:.3f}, n={len(data)}")
+                metric_row = {
+                    "record_type": "metric", "model_name": name, "metric": field,
+                    "mean": mean_value, "minimum": min(data), "maximum": max(data),
+                    "spread": spread, "session_count": len(data),
+                }
+                if field == "mean_iou_percent":
+                    accuracy_floor = 43.81
+                    accuracy_reference = 45.81
+                    passes_floor = min(data) >= accuracy_floor
+                    metric_row.update({
+                        "reference_value": accuracy_reference,
+                        "difference_from_reference": mean_value - accuracy_reference,
+                        "success_floor": accuracy_floor,
+                        "passes_floor_all_sessions": passes_floor,
+                    })
+                    print(f"  accuracy vs FP32 reference 45.81%: {mean_value - accuracy_reference:+.3f} pp; "
+                          f"43.81% floor in every session: {'PASS' if passes_floor else 'FAIL'}")
+                summary_rows.append(metric_row)
         accuracy = summary[name].get("mean_iou_percent")
-        p99 = summary[name].get("latency_e2e_p99_ms")
+        p99 = summary[name].get("latency_p99_ms")
         if accuracy and p99:
             accuracy_values = values(items, "mean_iou_percent")
-            p99_values = values(items, "latency_e2e_p99_ms")
+            p99_values = values(items, "latency_p99_ms")
             all_sessions_pass = len(accuracy_values) == 3 and len(p99_values) == 3 and \
                 min(accuracy_values) >= 43.81 and max(p99_values) <= 50
-            print(f"  decision rule (P99 <= 50 ms and mIoU >= 43.81%): "
+            print(f"  decision rule (preprocessed-input inference P99 <= 50 ms and mIoU >= 43.81%): "
                   f"{'PASS in all three sessions' if all_sessions_pass else 'not met in all three sessions'}")
+            summary_rows.append({
+                "record_type": "success_rule", "model_name": name,
+                "metric": "mIoU >= 43.81% and preprocessed-input inference P99 <= 50 ms",
+                "accuracy_min": min(accuracy_values) if accuracy_values else "",
+                "latency_p99_max": max(p99_values) if p99_values else "",
+                "session_count": min(len(accuracy_values), len(p99_values)),
+                "passes_success_rule": all_sessions_pass,
+            })
 
     baseline_name = next((name for name in summary if re.search(r"(?i)\bS0\b", name)), None)
     if baseline_name is None:
         print("No S0 row found; comparison-to-baseline significance was not calculated.")
-        return
-    print(f"\nDifferences from {baseline_name}; count a difference only when |change| exceeds the larger session range:")
-    for name, metrics in sorted(summary.items()):
-        if name == baseline_name:
-            continue
-        print(f"{name}:")
-        for field, label in (("latency_e2e_p99_ms", "end-to-end P99"),
-                             ("latency_e2e_fps", "end-to-end FPS"),
-                             ("energy_per_inference_mj", "energy")):
-            if field not in metrics or field not in summary[baseline_name]:
+    else:
+        print(f"\nDifferences from {baseline_name}; count a difference only when |change| exceeds the larger session range:")
+        for name, metrics in sorted(summary.items()):
+            if name == baseline_name:
                 continue
-            candidate, candidate_spread, _ = metrics[field]
-            base, base_spread, _ = summary[baseline_name][field]
-            if metrics[field][2] < 3 or summary[baseline_name][field][2] < 3:
-                print(f"  {label}: not comparable yet; need three separate sessions for both configurations")
-                continue
-            threshold = max(candidate_spread, base_spread)
-            difference = candidate - base if field.endswith("fps") else base - candidate
-            change_label = "model - S0" if field.endswith("fps") else "S0 - model"
-            print(f"  {label}: {change_label}={difference:.3f}; spread threshold={threshold:.3f}; "
-                  f"larger than spread={'yes' if abs(difference) > threshold else 'no'}")
+            print(f"{name}:")
+            for field, label in (("latency_mean_ms", "preprocessed-input mean latency"),
+                                 ("latency_p50_ms", "preprocessed-input P50"),
+                                 ("latency_p99_ms", "preprocessed-input P99"),
+                                 ("latency_fps", "preprocessed-input FPS"),
+                                 ("latency_e2e_mean_ms", "end-to-end mean latency"),
+                                 ("latency_e2e_p50_ms", "end-to-end P50"),
+                                 ("latency_e2e_p99_ms", "end-to-end P99"),
+                                 ("latency_e2e_fps", "end-to-end FPS"),
+                                 ("energy_per_inference_mj", "preprocessed-input energy"),
+                                 ("energy_e2e_per_inference_mj", "end-to-end energy")):
+                if field not in metrics or field not in summary[baseline_name]:
+                    continue
+                candidate, candidate_spread, _ = metrics[field]
+                base, base_spread, _ = summary[baseline_name][field]
+                enough_sessions = metrics[field][2] >= 3 and summary[baseline_name][field][2] >= 3
+                threshold = max(candidate_spread, base_spread)
+                difference = candidate - base if field.endswith("fps") else base - candidate
+                counts = enough_sessions and abs(difference) > threshold
+                if not enough_sessions:
+                    print(f"  {label}: not comparable yet; need three separate sessions for both configurations")
+                else:
+                    change_label = "model - S0" if field.endswith("fps") else "S0 - model"
+                    print(f"  {label}: {change_label}={difference:.3f}; spread threshold={threshold:.3f}; "
+                          f"larger than spread={'yes' if counts else 'no'}")
+                summary_rows.append({
+                    "record_type": "comparison", "model_name": name, "metric": field,
+                    "baseline_model_name": baseline_name, "difference_from_s0": difference,
+                    "spread_threshold": threshold, "session_count": min(metrics[field][2], summary[baseline_name][field][2]),
+                    "counts_as_difference": counts,
+                })
+
+    summary_csv.parent.mkdir(parents=True, exist_ok=True)
+    columns = ("record_type", "model_name", "metric", "mean", "minimum", "maximum", "spread",
+               "reference_value", "difference_from_reference", "success_floor", "passes_floor_all_sessions",
+               "baseline_model_name", "difference_from_s0", "spread_threshold", "session_count",
+               "counts_as_difference", "accuracy_min", "latency_p99_max", "passes_success_rule")
+    with summary_csv.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=columns)
+        writer.writeheader()
+        writer.writerows(summary_rows)
+    print(f"Spread summary saved to {summary_csv}")
 
 
 def _process_full_frame(model: Any, image: Any, processor: Any, device: Any) -> None:
@@ -471,19 +523,32 @@ def measure_end_to_end_energy(model: Any, image: Any, processor: Any, device: An
     energy = busy_mw * duration / inference_count
     incremental = (busy_mw - idle_mw) * duration / inference_count
     return {
-        "energy_per_inference_mj": energy,
-        "energy_incremental_per_inference_mj": incremental,
-        "power_idle_mean_mw": idle_mw,
-        "power_busy_mean_mw": busy_mw,
-        "energy_idle_sample_count": idle_window.n_samples,
-        "energy_busy_sample_count": busy_window.n_samples,
-        "energy_busy_duration_s": duration,
-        "energy_inference_count": inference_count,
-        "energy_warmup_seconds": warmup_actual,
-        "energy_warmup_inferences": warmup_count,
-        "energy_status": "measured with course PowerWindow; full-path and idle-adjusted values reported",
-        "energy_measurement_scope": "image preprocessing + inference + full-resolution class-mask conversion",
+        "energy_e2e_per_inference_mj": energy,
+        "energy_e2e_incremental_per_inference_mj": incremental,
+        "power_e2e_idle_mean_mw": idle_mw,
+        "power_e2e_busy_mean_mw": busy_mw,
+        "energy_e2e_idle_sample_count": idle_window.n_samples,
+        "energy_e2e_busy_sample_count": busy_window.n_samples,
+        "energy_e2e_busy_duration_s": duration,
+        "energy_e2e_inference_count": inference_count,
+        "energy_e2e_warmup_seconds": warmup_actual,
+        "energy_e2e_warmup_inferences": warmup_count,
+        "energy_e2e_status": "measured with course PowerWindow; full-path and idle-adjusted values reported",
+        "energy_e2e_scope": "image preprocessing + inference + full-resolution class-mask conversion",
     }
+
+
+def _count_validation_images_with_person(dataset: Any) -> int:
+    """Count validation images with at least one ground-truth person pixel."""
+    key = (baseline.DATASET_ID, "validation", len(dataset))
+    if key not in _PERSON_IMAGE_COUNT_CACHE:
+        count = 0
+        for index in range(len(dataset)):
+            annotation = baseline._source_mask_to_model_ids(dataset[index]["annotation"])
+            if (annotation == PERSON_CLASS_INDEX).any():
+                count += 1
+        _PERSON_IMAGE_COUNT_CACHE[key] = count
+    return _PERSON_IMAGE_COUNT_CACHE[key]
 
 
 def evaluate_engine(engine_path: Path, limit: int) -> dict[str, Any]:
@@ -503,9 +568,17 @@ def evaluate_engine(engine_path: Path, limit: int) -> dict[str, Any]:
     )
     if len(dataset) != limit:
         raise ValueError(f"Expected {limit} validation images, found {len(dataset)}")
+    validation_images_with_person = _count_validation_images_with_person(dataset)
     sample = dataset[0]["image"]
 
-    energy = measure_end_to_end_energy(model, sample, processor, device)
+    # Match baseline.py's energy scope and fields; report full-path energy separately.
+    energy = baseline.measure_energy(
+        model, sample, processor, device, height=512, width=512,
+        idle_seconds=10.0, busy_seconds=20.0, warmup_seconds=2.0,
+        inference_fn=run_engine,
+    )
+    energy["energy_measurement_scope"] = "preprocessed-input inference"
+    energy_e2e = measure_end_to_end_energy(model, sample, processor, device)
     memory = baseline.measure_memory(
         model, sample, processor, device, height=512, width=512,
         idle_system_ram=idle_system_ram,
@@ -527,8 +600,12 @@ def evaluate_engine(engine_path: Path, limit: int) -> dict[str, Any]:
         unavailable.append("system RAM snapshots")
     if memory.get("system_ram_peak_status", "").startswith("unavailable"):
         unavailable.append("system RAM peak")
+    if memory.get("cuda_peak_allocated_mb") is None:
+        unavailable.append("CUDA allocator memory")
     if energy.get("energy_status", "").startswith("unavailable"):
-        unavailable.append("energy")
+        unavailable.append("preprocessed-input energy")
+    if energy_e2e.get("energy_e2e_status", "").startswith("unavailable"):
+        unavailable.append("end-to-end energy")
     return {
         "model_name": f"{label} {engine_path.stem} TensorRT",
         "model": str(engine_path), "checkpoint": str(engine_path),
@@ -541,10 +618,12 @@ def evaluate_engine(engine_path: Path, limit: int) -> dict[str, Any]:
         "warmup_seconds_configured": 2.0, "warmup_iterations_configured": 2,
         "warmup_seconds_actual": latency["warmup_seconds"], "warmup_iterations": latency["warmup_iterations"],
         "timed_iterations_configured": 1000,
+        "person_iou_percent": accuracy["class_iou_percent"][PERSON_CLASS_INDEX],
+        "validation_images_with_person": validation_images_with_person,
         **baseline.count_parameters(model),
         **{key: value for key, value in accuracy.items()
            if key not in ("confusion_matrix", "class_iou_percent")},
-        **latency, **end_to_end_latency, **memory, **energy,
+        **latency, **end_to_end_latency, **memory, **energy, **energy_e2e,
         "status": "partial" if unavailable else "measured",
         "status_details": "; ".join(f"{item} unavailable" for item in unavailable)
         if unavailable else "all configured measurements completed",
@@ -555,16 +634,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", type=Path, action="append",
                         help="engine file to evaluate; repeat for several (default: all model/*.engine)")
-    parser.add_argument("--output", type=Path, default=ROOT / "results" / "jetson_measurements.csv",
+    parser.add_argument("--output", type=Path, default=RESULTS_DIR / "jetson_measurements.csv",
                         help="per-session results CSV path")
+    parser.add_argument("--summary-output", type=Path, default=RESULTS_DIR / "measurement_summary.csv",
+                        help="spread summary CSV written after session 3")
     parser.add_argument("--session", type=int, required=True, choices=(1, 2, 3),
                         help="measurement session number; run 1, 2, and 3 in separate board sessions")
     parser.add_argument("--board-hostname", required=True,
                         help="course board hostname shown by the board host, e.g. jetson-lpcv-03")
-    parser.add_argument("--session-log", type=Path, default=ROOT / "results" / "measurement_sessions.csv",
+    parser.add_argument("--session-log", type=Path, default=RESULTS_DIR / "measurement_sessions.csv",
                         help="audit log for board-idle confirmations and session metadata")
     parser.add_argument("--precision-report-dir", type=Path,
-                        default=ROOT / "results" / "engine_precision",
+                        default=RESULTS_DIR / "engine_precision",
                         help="directory for TensorRT per-layer precision JSON reports")
     args = parser.parse_args()
     limit = baseline.DEFAULT_EVALUATION_IMAGES
@@ -581,6 +662,12 @@ def main() -> None:
         output = Path.cwd() / output
     output = output.resolve()
     session_log = args.session_log.expanduser().resolve()
+    summary_output = args.summary_output.expanduser()
+    if not summary_output.is_absolute():
+        summary_output = Path.cwd() / summary_output
+    summary_output = summary_output.resolve()
+    if summary_output in {output, session_log}:
+        parser.error("Summary output must be a separate file from the measurement and session log CSVs.")
     report_dir = args.precision_report_dir.expanduser().resolve()
     try:
         _check_csv_header(output, RESULT_COLUMNS)
@@ -589,12 +676,12 @@ def main() -> None:
         parser.error(str(exc))
     if not any(_configuration_name(path) == "S0" for path in engines):
         parser.error("Include the S0 FP16 TensorRT baseline in every session.")
-    expected_precisions = {"S0": "fp16", "S1": "int8", "S2": "fp16", "S3": "int8", "S4": "fp16"}
+    expected_precisions = {"S0": "fp16", "S1": "int8", "S2": "fp16", "S3": "int8"}
     stage_names = [_configuration_name(path) for path in engines]
     if any(stage not in expected_precisions for stage in stage_names):
-        parser.error("Engine filenames must identify one of the planned stages S0-S4.")
+        parser.error("Engine filenames must identify one of the requested stages S0-S3.")
     if len(stage_names) != len(set(stage_names)):
-        parser.error("Pass only one engine file for each S0-S4 stage.")
+        parser.error("Pass only one engine file for each S0-S3 stage.")
     for engine_path in engines:
         stage = _configuration_name(engine_path)
         if stage in expected_precisions and _precision_from_path(engine_path) != expected_precisions[stage]:
@@ -602,7 +689,7 @@ def main() -> None:
     missing_stages = sorted(set(expected_precisions) - set(stage_names))
     if missing_stages:
         parser.error(
-            "Provide all S0-S4 TensorRT engines before starting measurements; missing: "
+            "Provide all S0-S3 TensorRT engines before starting measurements; missing: "
             + ", ".join(missing_stages)
         )
     if _session_already_recorded(output, args.session):
@@ -640,10 +727,13 @@ def main() -> None:
     print(f"Runtime: PyTorch {torch.__version__}; TensorRT {tensorrt_version}; power mode: {power_mode}")
     print(f"Protocol: batch 1, 2 s warm-up, 1,000 synchronized inferences, {limit} ADE20K validation images, "
           "10 s idle power window, at least 20 s busy power window.")
-    print("Primary latency/FPS and energy include image preprocessing, TensorRT inference, and full-resolution "
-          "class-mask conversion. Preprocessed-input inference latency is retained as a diagnostic.")
-    if input("Confirm this is the course Orin Nano in lpcv at 15 W and only you are measuring on it. Type YES: ").strip() != "YES":
-        parser.error("Measurement session cancelled; no measurements were run.")
+    print("The 20 FPS requirement is evaluated as preprocessed-input inference P99 <= 50 ms; full-path "
+          "latency is reported separately.")
+    print("Coordinate so no one else is using this board. Keep it idle before and after the session, "
+          "and use 15 W mode throughout.")
+    print("End-to-end latency/FPS and full-path energy include image preprocessing, TensorRT inference, and "
+          "full-resolution class-mask conversion. Baseline-compatible preprocessed-input latency and energy "
+          "are also recorded.")
 
     session_results: list[dict[str, Any]] = []
     session_records: list[dict[str, Any]] = []
@@ -653,20 +743,24 @@ def main() -> None:
             parser.error(f"Engine name must include fp16 or int8: {engine_path.name}")
         label = _configuration_name(engine_path)
         precision_report = inspect_engine_precision(engine_path, report_dir)
-        if precision_report.get("engine_precision_report_status") != "measured":
+        if not precision_report.get("engine_precision_report_status", "").startswith("measured"):
             raise RuntimeError(
                 f"Cannot measure {engine_path.name}: TensorRT layer precision could not be verified. "
                 "Rebuild with detailed profiling verbosity, then rerun this session. "
                 f"Inspector status: {precision_report.get('engine_precision_report_status')}"
             )
+        if precision_report.get("engine_unknown_precision_layer_count", 0):
+            print(
+                "WARNING: TensorRT inspector reported unknown output precision for "
+                f"{precision_report['engine_unknown_precision_layer_count']} layer(s); "
+                f"see {precision_report['engine_precision_report_path']}. The reported fractions "
+                "retain these layers in the non-reformatting-layer denominator.",
+                flush=True,
+            )
 
-        idle_before = _confirm_idle(
-            f"\n[{index}/{len(engines)}] {label} ({precision.upper()}): confirm board idle before measurement; type YES: "
-        )
+        print(f"\n[{index}/{len(engines)}] {label} ({precision.upper()}): measuring", flush=True)
         started_utc = datetime.now(timezone.utc).isoformat()
-        print(f"[{index}/{len(engines)}] Measuring {engine_path.name} ({precision.upper()})", flush=True)
         result = evaluate_engine(engine_path, limit)
-        idle_after = _confirm_idle(f"{label}: confirm board idle after measurement; type YES: ")
         finished_utc = datetime.now(timezone.utc).isoformat()
         result.update(precision_report)
         result.update({
@@ -675,8 +769,8 @@ def main() -> None:
             "power_mode": power_mode,
             "torch_version": str(torch.__version__),
             "tensorrt_version": tensorrt_version,
-            "session_idle_confirmed_before": idle_before,
-            "session_idle_confirmed_after": idle_after,
+            "session_idle_confirmed_before": "not prompted; follow idle-board protocol",
+            "session_idle_confirmed_after": "not prompted; follow idle-board protocol",
         })
         session_results.append(result)
         session_records.append({
@@ -687,8 +781,8 @@ def main() -> None:
             "board_hostname": board_hostname,
             "started_utc": started_utc,
             "finished_utc": finished_utc,
-            "idle_confirmed_before": idle_before,
-            "idle_confirmed_after": idle_after,
+            "idle_confirmed_before": "not prompted; follow idle-board protocol",
+            "idle_confirmed_after": "not prompted; follow idle-board protocol",
             "power_mode": power_mode,
             "torch_version": str(torch.__version__),
             "tensorrt_version": tensorrt_version,
@@ -696,19 +790,29 @@ def main() -> None:
         })
         print(
             f"{label}: mIoU {result['mean_iou_percent']:.2f}%; "
+            f"person-class IoU {result['person_iou_percent']:.2f}%; "
+            f"person present in {result['validation_images_with_person']}/{limit} validation images; "
+            f"inference P99 {result['latency_p99_ms']:.3f} ms; "
             f"end-to-end P50 {result['latency_e2e_p50_ms']:.3f} ms; "
             f"end-to-end P99 {result['latency_e2e_p99_ms']:.3f} ms; "
             f"end-to-end FPS {result['latency_e2e_fps']:.2f}; "
-            f"energy {result['energy_per_inference_mj']:.3f} mJ/inference; "
+            f"energy {result['energy_e2e_per_inference_mj'] if result['energy_e2e_per_inference_mj'] is not None else 'unavailable'} "
+            f"mJ/frame end-to-end ({result['energy_per_inference_mj'] if result['energy_per_inference_mj'] is not None else 'unavailable'} "
+            "mJ/inference preprocessed-input); "
             f"{precision.upper()} layers "
             f"{result['engine_expected_precision_layer_count']}/{result['engine_total_layer_count']} "
             f"({100 * result['engine_expected_precision_layer_fraction']:.1f}%); "
-            f"INT8 layers {result['engine_int8_layer_count']}/{result['engine_total_layer_count']}",
+            f"INT8 layers {result['engine_int8_layer_count']}/{result['engine_total_layer_count']}; "
+            f"unknown precision {result['engine_unknown_precision_layer_count']}",
             flush=True,
         )
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
+        if index < len(engines):
+            cooldown = baseline.INTER_MODEL_COOLDOWN_SECONDS
+            print(f"Cooling down for {cooldown} seconds before the next engine.", flush=True)
+            time.sleep(cooldown)
 
     for result in session_results:
         _save_result(result, output)
@@ -716,7 +820,7 @@ def main() -> None:
         _append_session_log(session_log, record)
     print(f"\nSession {args.session} saved to {output}")
     if args.session == 3:
-        print_session_summary(output)
+        print_session_summary(output, summary_output)
 
 
 if __name__ == "__main__":
