@@ -1,0 +1,2 @@
+stage,model,set,images,top1_pixel_accuracy_percent,correct_pixels,labeled_pixels,mean_iou_percent,person_iou_percent,eval_minutes,device
+final,segformer_b2.torchscript.pt,test,2000,81.684,366027725,448102043,45.809,76.745,2.4,Tesla T4

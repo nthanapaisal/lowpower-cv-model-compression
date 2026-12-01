@@ -25,12 +25,22 @@ Files:
 
 ./training 
 - ./training/load_model.py to load models locally into ./model
-- ./training/prune.py prune Segformer-B2 FP32
-- ./training/finetune.py finetune using subset training data (1000) from ADE20K -> onnx
 - ./training/export.py pruned + finetune -> onnx
 - ./training/evaluate.py evaluate models engines (S0-S4)
 - ./training/quantization.py quantize S0 - S4
 - ./training/distill.py
+
+./pruning (pruning + fine-tuning, from dev/pruning)
+- ./pruning/load_model.py loads B2 into ./model (copy used by the pruning scripts)
+- ./pruning/prune.py prune Segformer-B2 FP32 (68% of MLP and decoder channels)
+- ./pruning/finetune.py fine-tune the pruned model on a growing ADE20K training subset (3k -> 15k),
+  scored on 2000 held-out training images; checkpoints every epoch, resumes after a disconnect
+- ./pruning/export.py pruned + fine-tuned model -> onnx
+- ./scripts/run_pipeline.sh runs the whole pruning pipeline
+
+./model: the final pruned + fine-tuned ONNX and .pth (segformer_b2_pruned68_ft.*) are tracked; everything else is git-ignored
+./results/pruning-finetuning: results of the pruning + fine-tuning stage (all_results.md/.csv, test-set scores,
+  pruning metrics, image lists)
 
 Locally Existings Directories:
 - ./model
@@ -48,7 +58,8 @@ Before running on Jetson run these scripts below and paste them /output_txt:
 ---------------------------------------------------------------
 Flow:
 
-Luke: load_model.py -> (1) prune.py -> (2) finetune.py -> (3) export.py into onnx
+Luke: pruning/load_model.py -> scripts/run_pipeline.sh --ratio 0.68
+      (image lists -> original on validation set -> pruning/prune.py -> pruning/finetune.py (grow) -> pruning/export.py -> test set once)
 
 Nikki: load_model.py -> (0) export.py into onnx -> (1) quantization.py engines -> (2) evaluate.py -> (4) distill.py -> evaluate.py
 
