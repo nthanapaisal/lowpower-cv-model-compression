@@ -6,5 +6,4 @@ model/
 __pycache__/
 pruning/.cache/
 ade20k_subset.tar
-output/
-
+ade20k-calibration-1000/
