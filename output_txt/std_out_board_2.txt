@@ -3751,3 +3751,831 @@ S3 s3_int8 TensorRT:
   preprocessed-input energy: S0 - model=281.128; spread threshold=1.860; larger than spread=yes
   end-to-end energy: S0 - model=303.721; spread threshold=7.824; larger than spread=yes
 Spread summary saved to /workspace/results/measurement_summary.csv
+
+
+----
+(sthanapaisal@jetson-lpcv-04) ~/lpcv $ python ./evaluate.py \
+  --engine model/s0_fp16.engine \
+  --engine model/s1_int8.engine \
+  --engine model/s2_fp16.engine \
+  --engine model/s3_int8.engine \
+  --session 1 \
+  --board-hostname jetson-lpcv-04 &&
+  python ./evaluate.py \
+  --engine model/s0_fp16.engine \
+  --engine model/s1_int8.engine \
+  --engine model/s2_fp16.engine \
+  --engine model/s3_int8.engine \
+  --session 2 \
+  --board-hostname jetson-lpcv-04 &&
+  python ./evaluate.py \
+  --engine model/s0_fp16.engine \
+  --engine model/s1_int8.engine \
+  --engine model/s2_fp16.engine \
+  --engine model/s3_int8.engine \
+  --session 3 \
+  --board-hostname jetson-lpcv-04
+Local validation data: /workspace/project/ade20k-scene-parse-150
+Local validation images available: 2000
+Images selected for evaluation: 2000
+Measurement session 1; course board jetson-lpcv-04; device Orin
+Runtime: PyTorch 2.8.0a0+5228986c39.nv25.06; TensorRT 10.11.0.33; power mode: 15 W (required measurement protocol; host setting not queried)
+Protocol: batch 1, 2 s warm-up, 1,000 synchronized inferences, 2000 ADE20K validation images, 10 s idle power window, at least 20 s busy power window.
+The 20 FPS requirement is evaluated as preprocessed-input inference P99 <= 50 ms; full-path latency is reported separately.
+Coordinate so no one else is using this board. Keep it idle before and after the session, and use 15 W mode throughout.
+End-to-end latency/FPS and full-path energy include image preprocessing, TensorRT inference, and full-resolution class-mask conversion. Baseline-compatible preprocessed-input latency and energy are also recorded.
+Engine: /workspace/project/model/s0_fp16.engine
+Engine size: 60.204 MiB (63128940 bytes)
+Layer CSV: /workspace/project/results/engine_precision/s0_fp16.layers.csv
+Total layers: 288
+Reformatting layers: 42
+Non-reformatting layers with INT8 output: 0
+Non-reformatting layers with FP16 output: 223
+Non-reformatting layers with FP32 output: 13
+Non-reformatting layers with unknown output precision: 10
+Fraction of non-reformatting layers in INT8: 0.00%
+WARNING: some layer output datatypes could not be parsed from TensorRT inspector output; inspect the CSV before reporting these counts.
+Non-INT8 non-reformatting layers grouped by layer type:
+  CaskConvolution: 33 (FP16=33)
+  CaskGemmConvolution: 2 (FP16=2)
+  Resize: 3 (FP16=3)
+  fusion: 31 (FP16=31)
+  gemm: 50 (FP16=50)
+  kgen: 117 (FP16=104, FP32=13)
+  signal: 4 (UNKNOWN=4)
+  wait: 6 (UNKNOWN=6)
+WARNING: TensorRT inspector reported unknown output precision for 10 layer(s); see /workspace/project/results/engine_precision/s0_fp16.layers.csv. The reported fractions retain these layers in the non-reformatting-layer denominator.
+
+[1/4] S0 (FP16): measuring
+Local validation data: /workspace/project/ade20k-scene-parse-150
+Local validation images available: 2000
+Images selected for evaluation: 2000
+Measuring course idle power window (10 s)
+[12/01/2026-00:32:08] [TRT] [W] Using default stream in enqueueV3() may lead to performance issues due to additional calls to cudaStreamSynchronize() by TensorRT to ensure correct synchronization. Please use non-default stream instead.
+Measuring course busy power window (at least 20 s)
+Accuracy evaluation: 100/2000 images
+Accuracy evaluation: 200/2000 images
+Accuracy evaluation: 300/2000 images
+Accuracy evaluation: 400/2000 images
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+Accuracy evaluation: 500/2000 images
+Accuracy evaluation: 600/2000 images
+Accuracy evaluation: 700/2000 images
+Accuracy evaluation: 800/2000 images
+Accuracy evaluation: 900/2000 images
+Accuracy evaluation: 1000/2000 images
+Accuracy evaluation: 1100/2000 images
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+Accuracy evaluation: 1200/2000 images
+Accuracy evaluation: 1300/2000 images
+Accuracy evaluation: 1400/2000 images
+Accuracy evaluation: 1500/2000 images
+Accuracy evaluation: 1600/2000 images
+Accuracy evaluation: 1700/2000 images
+Accuracy evaluation: 1800/2000 images
+Accuracy evaluation: 1900/2000 images
+Accuracy evaluation: 2000/2000 images
+S0: mIoU 45.81%; person-class IoU 76.74%; person present in 532/2000 validation images; inference P99 49.052 ms; end-to-end P50 78.903 ms; end-to-end P99 80.203 ms; end-to-end FPS 12.73; energy 703.6259583997173 mJ/frame end-to-end (524.7762350986179 mJ/inference preprocessed-input); FP16 layers 223/246 (90.7%); INT8 layers 0/246; unknown precision 10
+Cooling down for 60 seconds before the next engine.
+Engine: /workspace/project/model/s1_int8.engine
+Engine size: 51.593 MiB (54098716 bytes)
+Layer CSV: /workspace/project/results/engine_precision/s1_int8.layers.csv
+Total layers: 290
+Reformatting layers: 43
+Non-reformatting layers with INT8 output: 18
+Non-reformatting layers with FP16 output: 208
+Non-reformatting layers with FP32 output: 11
+Non-reformatting layers with unknown output precision: 10
+Fraction of non-reformatting layers in INT8: 7.29%
+WARNING: some layer output datatypes could not be parsed from TensorRT inspector output; inspect the CSV before reporting these counts.
+Non-INT8 non-reformatting layers grouped by layer type:
+  CaskConvolution: 20 (FP16=20)
+  fusion: 31 (FP16=31)
+  gemm: 50 (FP16=50)
+  kgen: 118 (FP16=107, FP32=11)
+  signal: 4 (UNKNOWN=4)
+  wait: 6 (UNKNOWN=6)
+WARNING: TensorRT inspector reported unknown output precision for 10 layer(s); see /workspace/project/results/engine_precision/s1_int8.layers.csv. The reported fractions retain these layers in the non-reformatting-layer denominator.
+
+[2/4] S1 (INT8): measuring
+Local validation data: /workspace/project/ade20k-scene-parse-150
+Local validation images available: 2000
+Images selected for evaluation: 2000
+Measuring course idle power window (10 s)
+[12/01/2026-00:39:31] [TRT] [W] Using default stream in enqueueV3() may lead to performance issues due to additional calls to cudaStreamSynchronize() by TensorRT to ensure correct synchronization. Please use non-default stream instead.
+Measuring course busy power window (at least 20 s)
+Accuracy evaluation: 100/2000 images
+Accuracy evaluation: 200/2000 images
+Accuracy evaluation: 300/2000 images
+Accuracy evaluation: 400/2000 images
+Accuracy evaluation: 500/2000 images
+Accuracy evaluation: 600/2000 images
+Accuracy evaluation: 700/2000 images
+Accuracy evaluation: 800/2000 images
+Accuracy evaluation: 900/2000 images
+Accuracy evaluation: 1000/2000 images
+Accuracy evaluation: 1100/2000 images
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+Accuracy evaluation: 1200/2000 images
+Accuracy evaluation: 1300/2000 images
+Accuracy evaluation: 1400/2000 images
+Accuracy evaluation: 1500/2000 images
+Accuracy evaluation: 1600/2000 images
+Accuracy evaluation: 1700/2000 images
+Accuracy evaluation: 1800/2000 images
+Accuracy evaluation: 1900/2000 images
+Accuracy evaluation: 2000/2000 images
+S1: mIoU 45.50%; person-class IoU 76.75%; person present in 532/2000 validation images; inference P99 44.589 ms; end-to-end P50 74.395 ms; end-to-end P99 74.992 ms; end-to-end FPS 13.46; energy 633.9665125101064 mJ/frame end-to-end (454.02006705671454 mJ/inference preprocessed-input); INT8 layers 18/247 (7.3%); INT8 layers 18/247; unknown precision 10
+Cooling down for 60 seconds before the next engine.
+Engine: /workspace/project/model/s2_fp16.engine
+Engine size: 39.477 MiB (41394132 bytes)
+Layer CSV: /workspace/project/results/engine_precision/s2_fp16.layers.csv
+Total layers: 295
+Reformatting layers: 43
+Non-reformatting layers with INT8 output: 0
+Non-reformatting layers with FP16 output: 226
+Non-reformatting layers with FP32 output: 14
+Non-reformatting layers with unknown output precision: 12
+Fraction of non-reformatting layers in INT8: 0.00%
+WARNING: some layer output datatypes could not be parsed from TensorRT inspector output; inspect the CSV before reporting these counts.
+Non-INT8 non-reformatting layers grouped by layer type:
+  CaskConvolution: 34 (FP16=34)
+  CaskGemmConvolution: 1 (FP16=1)
+  Resize: 3 (FP16=3)
+  fusion: 16 (FP16=16)
+  gemm: 65 (FP16=65)
+  kgen: 121 (FP16=107, FP32=14)
+  signal: 6 (UNKNOWN=6)
+  wait: 6 (UNKNOWN=6)
+WARNING: TensorRT inspector reported unknown output precision for 12 layer(s); see /workspace/project/results/engine_precision/s2_fp16.layers.csv. The reported fractions retain these layers in the non-reformatting-layer denominator.
+
+[3/4] S2 (FP16): measuring
+Local validation data: /workspace/project/ade20k-scene-parse-150
+Local validation images available: 2000
+Images selected for evaluation: 2000
+Measuring course idle power window (10 s)
+[12/01/2026-00:46:34] [TRT] [W] Using default stream in enqueueV3() may lead to performance issues due to additional calls to cudaStreamSynchronize() by TensorRT to ensure correct synchronization. Please use non-default stream instead.
+Measuring course busy power window (at least 20 s)
+Accuracy evaluation: 100/2000 images
+Accuracy evaluation: 200/2000 images
+Accuracy evaluation: 300/2000 images
+Accuracy evaluation: 400/2000 images
+Accuracy evaluation: 500/2000 images
+Accuracy evaluation: 600/2000 images
+Accuracy evaluation: 700/2000 images
+Accuracy evaluation: 800/2000 images
+Accuracy evaluation: 900/2000 images
+Accuracy evaluation: 1000/2000 images
+Accuracy evaluation: 1100/2000 images
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+Accuracy evaluation: 1200/2000 images
+Accuracy evaluation: 1300/2000 images
+Accuracy evaluation: 1400/2000 images
+Accuracy evaluation: 1500/2000 images
+Accuracy evaluation: 1600/2000 images
+Accuracy evaluation: 1700/2000 images
+Accuracy evaluation: 1800/2000 images
+Accuracy evaluation: 1900/2000 images
+Accuracy evaluation: 2000/2000 images
+S2: mIoU 35.65%; person-class IoU 70.71%; person present in 532/2000 validation images; inference P99 28.544 ms; end-to-end P50 57.123 ms; end-to-end P99 57.913 ms; end-to-end FPS 17.57; energy 445.62708751145675 mJ/frame end-to-end (272.2687746510554 mJ/inference preprocessed-input); FP16 layers 226/252 (89.7%); INT8 layers 0/252; unknown precision 12
+Cooling down for 60 seconds before the next engine.
+Engine: /workspace/project/model/s3_int8.engine
+Engine size: 33.046 MiB (34650964 bytes)
+Layer CSV: /workspace/project/results/engine_precision/s3_int8.layers.csv
+Total layers: 295
+Reformatting layers: 43
+Non-reformatting layers with INT8 output: 17
+Non-reformatting layers with FP16 output: 209
+Non-reformatting layers with FP32 output: 14
+Non-reformatting layers with unknown output precision: 12
+Fraction of non-reformatting layers in INT8: 6.75%
+WARNING: some layer output datatypes could not be parsed from TensorRT inspector output; inspect the CSV before reporting these counts.
+Non-INT8 non-reformatting layers grouped by layer type:
+  CaskConvolution: 20 (FP16=20)
+  Resize: 1 (FP16=1)
+  fusion: 16 (FP16=16)
+  gemm: 65 (FP16=65)
+  kgen: 121 (FP16=107, FP32=14)
+  signal: 6 (UNKNOWN=6)
+  wait: 6 (UNKNOWN=6)
+WARNING: TensorRT inspector reported unknown output precision for 12 layer(s); see /workspace/project/results/engine_precision/s3_int8.layers.csv. The reported fractions retain these layers in the non-reformatting-layer denominator.
+
+[4/4] S3 (INT8): measuring
+Local validation data: /workspace/project/ade20k-scene-parse-150
+Local validation images available: 2000
+Images selected for evaluation: 2000
+Measuring course idle power window (10 s)
+[12/01/2026-00:52:29] [TRT] [W] Using default stream in enqueueV3() may lead to performance issues due to additional calls to cudaStreamSynchronize() by TensorRT to ensure correct synchronization. Please use non-default stream instead.
+Measuring course busy power window (at least 20 s)
+Accuracy evaluation: 100/2000 images
+Accuracy evaluation: 200/2000 images
+Accuracy evaluation: 300/2000 images
+Accuracy evaluation: 400/2000 images
+Accuracy evaluation: 500/2000 images
+Accuracy evaluation: 600/2000 images
+Accuracy evaluation: 700/2000 images
+Accuracy evaluation: 800/2000 images
+Accuracy evaluation: 900/2000 images
+Accuracy evaluation: 1000/2000 images
+Accuracy evaluation: 1100/2000 images
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+Accuracy evaluation: 1200/2000 images
+Accuracy evaluation: 1300/2000 images
+Accuracy evaluation: 1400/2000 images
+Accuracy evaluation: 1500/2000 images
+Accuracy evaluation: 1600/2000 images
+Accuracy evaluation: 1700/2000 images
+Accuracy evaluation: 1800/2000 images
+Accuracy evaluation: 1900/2000 images
+Accuracy evaluation: 2000/2000 images
+S3: mIoU 35.33%; person-class IoU 70.20%; person present in 532/2000 validation images; inference P99 26.593 ms; end-to-end P50 54.956 ms; end-to-end P99 55.583 ms; end-to-end FPS 18.33; energy 413.6380548321378 mJ/frame end-to-end (244.48657745564628 mJ/inference preprocessed-input); INT8 layers 17/252 (6.7%); INT8 layers 17/252; unknown precision 12
+
+Session 1 saved to /workspace/project/results/jetson_measurements.csv
+Local validation data: /workspace/project/ade20k-scene-parse-150
+Local validation images available: 2000
+Images selected for evaluation: 2000
+Measurement session 2; course board jetson-lpcv-04; device Orin
+Runtime: PyTorch 2.8.0a0+5228986c39.nv25.06; TensorRT 10.11.0.33; power mode: 15 W (required measurement protocol; host setting not queried)
+Protocol: batch 1, 2 s warm-up, 1,000 synchronized inferences, 2000 ADE20K validation images, 10 s idle power window, at least 20 s busy power window.
+The 20 FPS requirement is evaluated as preprocessed-input inference P99 <= 50 ms; full-path latency is reported separately.
+Coordinate so no one else is using this board. Keep it idle before and after the session, and use 15 W mode throughout.
+End-to-end latency/FPS and full-path energy include image preprocessing, TensorRT inference, and full-resolution class-mask conversion. Baseline-compatible preprocessed-input latency and energy are also recorded.
+Engine: /workspace/project/model/s0_fp16.engine
+Engine size: 60.204 MiB (63128940 bytes)
+Layer CSV: /workspace/project/results/engine_precision/s0_fp16.layers.csv
+Total layers: 288
+Reformatting layers: 42
+Non-reformatting layers with INT8 output: 0
+Non-reformatting layers with FP16 output: 223
+Non-reformatting layers with FP32 output: 13
+Non-reformatting layers with unknown output precision: 10
+Fraction of non-reformatting layers in INT8: 0.00%
+WARNING: some layer output datatypes could not be parsed from TensorRT inspector output; inspect the CSV before reporting these counts.
+Non-INT8 non-reformatting layers grouped by layer type:
+  CaskConvolution: 33 (FP16=33)
+  CaskGemmConvolution: 2 (FP16=2)
+  Resize: 3 (FP16=3)
+  fusion: 31 (FP16=31)
+  gemm: 50 (FP16=50)
+  kgen: 117 (FP16=104, FP32=13)
+  signal: 4 (UNKNOWN=4)
+  wait: 6 (UNKNOWN=6)
+WARNING: TensorRT inspector reported unknown output precision for 10 layer(s); see /workspace/project/results/engine_precision/s0_fp16.layers.csv. The reported fractions retain these layers in the non-reformatting-layer denominator.
+
+[1/4] S0 (FP16): measuring
+Local validation data: /workspace/project/ade20k-scene-parse-150
+Local validation images available: 2000
+Images selected for evaluation: 2000
+Measuring course idle power window (10 s)
+[12/01/2026-00:57:36] [TRT] [W] Using default stream in enqueueV3() may lead to performance issues due to additional calls to cudaStreamSynchronize() by TensorRT to ensure correct synchronization. Please use non-default stream instead.
+Measuring course busy power window (at least 20 s)
+Accuracy evaluation: 100/2000 images
+Accuracy evaluation: 200/2000 images
+Accuracy evaluation: 300/2000 images
+Accuracy evaluation: 400/2000 images
+Accuracy evaluation: 500/2000 images
+Accuracy evaluation: 600/2000 images
+Accuracy evaluation: 700/2000 images
+Accuracy evaluation: 800/2000 images
+Accuracy evaluation: 900/2000 images
+Accuracy evaluation: 1000/2000 images
+Accuracy evaluation: 1100/2000 images
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+Accuracy evaluation: 1200/2000 images
+Accuracy evaluation: 1300/2000 images
+Accuracy evaluation: 1400/2000 images
+Accuracy evaluation: 1500/2000 images
+Accuracy evaluation: 1600/2000 images
+Accuracy evaluation: 1700/2000 images
+Accuracy evaluation: 1800/2000 images
+Accuracy evaluation: 1900/2000 images
+Accuracy evaluation: 2000/2000 images
+S0: mIoU 45.81%; person-class IoU 76.74%; person present in 532/2000 validation images; inference P99 48.566 ms; end-to-end P50 78.721 ms; end-to-end P99 79.364 ms; end-to-end FPS 12.70; energy 707.9825611820265 mJ/frame end-to-end (528.637488362808 mJ/inference preprocessed-input); FP16 layers 223/246 (90.7%); INT8 layers 0/246; unknown precision 10
+Cooling down for 60 seconds before the next engine.
+Engine: /workspace/project/model/s1_int8.engine
+Engine size: 51.593 MiB (54098716 bytes)
+Layer CSV: /workspace/project/results/engine_precision/s1_int8.layers.csv
+Total layers: 290
+Reformatting layers: 43
+Non-reformatting layers with INT8 output: 18
+Non-reformatting layers with FP16 output: 208
+Non-reformatting layers with FP32 output: 11
+Non-reformatting layers with unknown output precision: 10
+Fraction of non-reformatting layers in INT8: 7.29%
+WARNING: some layer output datatypes could not be parsed from TensorRT inspector output; inspect the CSV before reporting these counts.
+Non-INT8 non-reformatting layers grouped by layer type:
+  CaskConvolution: 20 (FP16=20)
+  fusion: 31 (FP16=31)
+  gemm: 50 (FP16=50)
+  kgen: 118 (FP16=107, FP32=11)
+  signal: 4 (UNKNOWN=4)
+  wait: 6 (UNKNOWN=6)
+WARNING: TensorRT inspector reported unknown output precision for 10 layer(s); see /workspace/project/results/engine_precision/s1_int8.layers.csv. The reported fractions retain these layers in the non-reformatting-layer denominator.
+
+[2/4] S1 (INT8): measuring
+Local validation data: /workspace/project/ade20k-scene-parse-150
+Local validation images available: 2000
+Images selected for evaluation: 2000
+Measuring course idle power window (10 s)
+[12/01/2026-01:04:57] [TRT] [W] Using default stream in enqueueV3() may lead to performance issues due to additional calls to cudaStreamSynchronize() by TensorRT to ensure correct synchronization. Please use non-default stream instead.
+Measuring course busy power window (at least 20 s)
+Accuracy evaluation: 100/2000 images
+Accuracy evaluation: 200/2000 images
+Accuracy evaluation: 300/2000 images
+Accuracy evaluation: 400/2000 images
+Accuracy evaluation: 500/2000 images
+Accuracy evaluation: 600/2000 images
+Accuracy evaluation: 700/2000 images
+Accuracy evaluation: 800/2000 images
+Accuracy evaluation: 900/2000 images
+Accuracy evaluation: 1000/2000 images
+Accuracy evaluation: 1100/2000 images
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+Accuracy evaluation: 1200/2000 images
+Accuracy evaluation: 1300/2000 images
+Accuracy evaluation: 1400/2000 images
+Accuracy evaluation: 1500/2000 images
+Accuracy evaluation: 1600/2000 images
+Accuracy evaluation: 1700/2000 images
+Accuracy evaluation: 1800/2000 images
+Accuracy evaluation: 1900/2000 images
+Accuracy evaluation: 2000/2000 images
+S1: mIoU 45.50%; person-class IoU 76.75%; person present in 532/2000 validation images; inference P99 44.383 ms; end-to-end P50 74.410 ms; end-to-end P99 75.064 ms; end-to-end FPS 13.48; energy 635.6642071102925 mJ/frame end-to-end (454.9651441849103 mJ/inference preprocessed-input); INT8 layers 18/247 (7.3%); INT8 layers 18/247; unknown precision 10
+Cooling down for 60 seconds before the next engine.
+Engine: /workspace/project/model/s2_fp16.engine
+Engine size: 39.477 MiB (41394132 bytes)
+Layer CSV: /workspace/project/results/engine_precision/s2_fp16.layers.csv
+Total layers: 295
+Reformatting layers: 43
+Non-reformatting layers with INT8 output: 0
+Non-reformatting layers with FP16 output: 226
+Non-reformatting layers with FP32 output: 14
+Non-reformatting layers with unknown output precision: 12
+Fraction of non-reformatting layers in INT8: 0.00%
+WARNING: some layer output datatypes could not be parsed from TensorRT inspector output; inspect the CSV before reporting these counts.
+Non-INT8 non-reformatting layers grouped by layer type:
+  CaskConvolution: 34 (FP16=34)
+  CaskGemmConvolution: 1 (FP16=1)
+  Resize: 3 (FP16=3)
+  fusion: 16 (FP16=16)
+  gemm: 65 (FP16=65)
+  kgen: 121 (FP16=107, FP32=14)
+  signal: 6 (UNKNOWN=6)
+  wait: 6 (UNKNOWN=6)
+WARNING: TensorRT inspector reported unknown output precision for 12 layer(s); see /workspace/project/results/engine_precision/s2_fp16.layers.csv. The reported fractions retain these layers in the non-reformatting-layer denominator.
+
+[3/4] S2 (FP16): measuring
+Local validation data: /workspace/project/ade20k-scene-parse-150
+Local validation images available: 2000
+Images selected for evaluation: 2000
+Measuring course idle power window (10 s)
+[12/01/2026-01:11:59] [TRT] [W] Using default stream in enqueueV3() may lead to performance issues due to additional calls to cudaStreamSynchronize() by TensorRT to ensure correct synchronization. Please use non-default stream instead.
+Measuring course busy power window (at least 20 s)
+Accuracy evaluation: 100/2000 images
+Accuracy evaluation: 200/2000 images
+Accuracy evaluation: 300/2000 images
+Accuracy evaluation: 400/2000 images
+Accuracy evaluation: 500/2000 images
+Accuracy evaluation: 600/2000 images
+Accuracy evaluation: 700/2000 images
+Accuracy evaluation: 800/2000 images
+Accuracy evaluation: 900/2000 images
+Accuracy evaluation: 1000/2000 images
+Accuracy evaluation: 1100/2000 images
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+Accuracy evaluation: 1200/2000 images
+Accuracy evaluation: 1300/2000 images
+Accuracy evaluation: 1400/2000 images
+Accuracy evaluation: 1500/2000 images
+Accuracy evaluation: 1600/2000 images
+Accuracy evaluation: 1700/2000 images
+Accuracy evaluation: 1800/2000 images
+Accuracy evaluation: 1900/2000 images
+Accuracy evaluation: 2000/2000 images
+S2: mIoU 35.65%; person-class IoU 70.71%; person present in 532/2000 validation images; inference P99 28.559 ms; end-to-end P50 57.192 ms; end-to-end P99 59.062 ms; end-to-end FPS 17.48; energy 452.5872060593986 mJ/frame end-to-end (272.6702984780128 mJ/inference preprocessed-input); FP16 layers 226/252 (89.7%); INT8 layers 0/252; unknown precision 12
+Cooling down for 60 seconds before the next engine.
+Engine: /workspace/project/model/s3_int8.engine
+Engine size: 33.046 MiB (34650964 bytes)
+Layer CSV: /workspace/project/results/engine_precision/s3_int8.layers.csv
+Total layers: 295
+Reformatting layers: 43
+Non-reformatting layers with INT8 output: 17
+Non-reformatting layers with FP16 output: 209
+Non-reformatting layers with FP32 output: 14
+Non-reformatting layers with unknown output precision: 12
+Fraction of non-reformatting layers in INT8: 6.75%
+WARNING: some layer output datatypes could not be parsed from TensorRT inspector output; inspect the CSV before reporting these counts.
+Non-INT8 non-reformatting layers grouped by layer type:
+  CaskConvolution: 20 (FP16=20)
+  Resize: 1 (FP16=1)
+  fusion: 16 (FP16=16)
+  gemm: 65 (FP16=65)
+  kgen: 121 (FP16=107, FP32=14)
+  signal: 6 (UNKNOWN=6)
+  wait: 6 (UNKNOWN=6)
+WARNING: TensorRT inspector reported unknown output precision for 12 layer(s); see /workspace/project/results/engine_precision/s3_int8.layers.csv. The reported fractions retain these layers in the non-reformatting-layer denominator.
+
+[4/4] S3 (INT8): measuring
+Local validation data: /workspace/project/ade20k-scene-parse-150
+Local validation images available: 2000
+Images selected for evaluation: 2000
+Measuring course idle power window (10 s)
+[12/01/2026-01:17:54] [TRT] [W] Using default stream in enqueueV3() may lead to performance issues due to additional calls to cudaStreamSynchronize() by TensorRT to ensure correct synchronization. Please use non-default stream instead.
+Measuring course busy power window (at least 20 s)
+Accuracy evaluation: 100/2000 images
+Accuracy evaluation: 200/2000 images
+Accuracy evaluation: 300/2000 images
+Accuracy evaluation: 400/2000 images
+Accuracy evaluation: 500/2000 images
+Accuracy evaluation: 600/2000 images
+Accuracy evaluation: 700/2000 images
+Accuracy evaluation: 800/2000 images
+Accuracy evaluation: 900/2000 images
+Accuracy evaluation: 1000/2000 images
+Accuracy evaluation: 1100/2000 images
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+Accuracy evaluation: 1200/2000 images
+Accuracy evaluation: 1300/2000 images
+Accuracy evaluation: 1400/2000 images
+Accuracy evaluation: 1500/2000 images
+Accuracy evaluation: 1600/2000 images
+Accuracy evaluation: 1700/2000 images
+Accuracy evaluation: 1800/2000 images
+Accuracy evaluation: 1900/2000 images
+Accuracy evaluation: 2000/2000 images
+S3: mIoU 35.33%; person-class IoU 70.20%; person present in 532/2000 validation images; inference P99 26.596 ms; end-to-end P50 53.614 ms; end-to-end P99 55.466 ms; end-to-end FPS 18.57; energy 417.4084191906116 mJ/frame end-to-end (244.77177731935603 mJ/inference preprocessed-input); INT8 layers 17/252 (6.7%); INT8 layers 17/252; unknown precision 12
+
+Session 2 saved to /workspace/project/results/jetson_measurements.csv
+Local validation data: /workspace/project/ade20k-scene-parse-150
+Local validation images available: 2000
+Images selected for evaluation: 2000
+Measurement session 3; course board jetson-lpcv-04; device Orin
+Runtime: PyTorch 2.8.0a0+5228986c39.nv25.06; TensorRT 10.11.0.33; power mode: 15 W (required measurement protocol; host setting not queried)
+Protocol: batch 1, 2 s warm-up, 1,000 synchronized inferences, 2000 ADE20K validation images, 10 s idle power window, at least 20 s busy power window.
+The 20 FPS requirement is evaluated as preprocessed-input inference P99 <= 50 ms; full-path latency is reported separately.
+Coordinate so no one else is using this board. Keep it idle before and after the session, and use 15 W mode throughout.
+End-to-end latency/FPS and full-path energy include image preprocessing, TensorRT inference, and full-resolution class-mask conversion. Baseline-compatible preprocessed-input latency and energy are also recorded.
+Engine: /workspace/project/model/s0_fp16.engine
+Engine size: 60.204 MiB (63128940 bytes)
+Layer CSV: /workspace/project/results/engine_precision/s0_fp16.layers.csv
+Total layers: 288
+Reformatting layers: 42
+Non-reformatting layers with INT8 output: 0
+Non-reformatting layers with FP16 output: 223
+Non-reformatting layers with FP32 output: 13
+Non-reformatting layers with unknown output precision: 10
+Fraction of non-reformatting layers in INT8: 0.00%
+WARNING: some layer output datatypes could not be parsed from TensorRT inspector output; inspect the CSV before reporting these counts.
+Non-INT8 non-reformatting layers grouped by layer type:
+  CaskConvolution: 33 (FP16=33)
+  CaskGemmConvolution: 2 (FP16=2)
+  Resize: 3 (FP16=3)
+  fusion: 31 (FP16=31)
+  gemm: 50 (FP16=50)
+  kgen: 117 (FP16=104, FP32=13)
+  signal: 4 (UNKNOWN=4)
+  wait: 6 (UNKNOWN=6)
+WARNING: TensorRT inspector reported unknown output precision for 10 layer(s); see /workspace/project/results/engine_precision/s0_fp16.layers.csv. The reported fractions retain these layers in the non-reformatting-layer denominator.
+
+[1/4] S0 (FP16): measuring
+Local validation data: /workspace/project/ade20k-scene-parse-150
+Local validation images available: 2000
+Images selected for evaluation: 2000
+Measuring course idle power window (10 s)
+[12/01/2026-01:23:01] [TRT] [W] Using default stream in enqueueV3() may lead to performance issues due to additional calls to cudaStreamSynchronize() by TensorRT to ensure correct synchronization. Please use non-default stream instead.
+Measuring course busy power window (at least 20 s)
+Accuracy evaluation: 100/2000 images
+Accuracy evaluation: 200/2000 images
+Accuracy evaluation: 300/2000 images
+Accuracy evaluation: 400/2000 images
+Accuracy evaluation: 500/2000 images
+Accuracy evaluation: 600/2000 images
+Accuracy evaluation: 700/2000 images
+Accuracy evaluation: 800/2000 images
+Accuracy evaluation: 900/2000 images
+Accuracy evaluation: 1000/2000 images
+Accuracy evaluation: 1100/2000 images
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+Accuracy evaluation: 1200/2000 images
+Accuracy evaluation: 1300/2000 images
+Accuracy evaluation: 1400/2000 images
+Accuracy evaluation: 1500/2000 images
+Accuracy evaluation: 1600/2000 images
+Accuracy evaluation: 1700/2000 images
+Accuracy evaluation: 1800/2000 images
+Accuracy evaluation: 1900/2000 images
+Accuracy evaluation: 2000/2000 images
+S0: mIoU 45.81%; person-class IoU 76.74%; person present in 532/2000 validation images; inference P99 48.566 ms; end-to-end P50 78.853 ms; end-to-end P99 79.479 ms; end-to-end FPS 12.70; energy 708.2323664748534 mJ/frame end-to-end (527.5194163494575 mJ/inference preprocessed-input); FP16 layers 223/246 (90.7%); INT8 layers 0/246; unknown precision 10
+Cooling down for 60 seconds before the next engine.
+Engine: /workspace/project/model/s1_int8.engine
+Engine size: 51.593 MiB (54098716 bytes)
+Layer CSV: /workspace/project/results/engine_precision/s1_int8.layers.csv
+Total layers: 290
+Reformatting layers: 43
+Non-reformatting layers with INT8 output: 18
+Non-reformatting layers with FP16 output: 208
+Non-reformatting layers with FP32 output: 11
+Non-reformatting layers with unknown output precision: 10
+Fraction of non-reformatting layers in INT8: 7.29%
+WARNING: some layer output datatypes could not be parsed from TensorRT inspector output; inspect the CSV before reporting these counts.
+Non-INT8 non-reformatting layers grouped by layer type:
+  CaskConvolution: 20 (FP16=20)
+  fusion: 31 (FP16=31)
+  gemm: 50 (FP16=50)
+  kgen: 118 (FP16=107, FP32=11)
+  signal: 4 (UNKNOWN=4)
+  wait: 6 (UNKNOWN=6)
+WARNING: TensorRT inspector reported unknown output precision for 10 layer(s); see /workspace/project/results/engine_precision/s1_int8.layers.csv. The reported fractions retain these layers in the non-reformatting-layer denominator.
+
+[2/4] S1 (INT8): measuring
+Local validation data: /workspace/project/ade20k-scene-parse-150
+Local validation images available: 2000
+Images selected for evaluation: 2000
+Measuring course idle power window (10 s)
+[12/01/2026-01:30:23] [TRT] [W] Using default stream in enqueueV3() may lead to performance issues due to additional calls to cudaStreamSynchronize() by TensorRT to ensure correct synchronization. Please use non-default stream instead.
+Measuring course busy power window (at least 20 s)
+Accuracy evaluation: 100/2000 images
+Accuracy evaluation: 200/2000 images
+Accuracy evaluation: 300/2000 images
+Accuracy evaluation: 400/2000 images
+Accuracy evaluation: 500/2000 images
+Accuracy evaluation: 600/2000 images
+Accuracy evaluation: 700/2000 images
+Accuracy evaluation: 800/2000 images
+Accuracy evaluation: 900/2000 images
+Accuracy evaluation: 1000/2000 images
+Accuracy evaluation: 1100/2000 images
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+Accuracy evaluation: 1200/2000 images
+Accuracy evaluation: 1300/2000 images
+Accuracy evaluation: 1400/2000 images
+Accuracy evaluation: 1500/2000 images
+Accuracy evaluation: 1600/2000 images
+Accuracy evaluation: 1700/2000 images
+Accuracy evaluation: 1800/2000 images
+Accuracy evaluation: 1900/2000 images
+Accuracy evaluation: 2000/2000 images
+S1: mIoU 45.50%; person-class IoU 76.75%; person present in 532/2000 validation images; inference P99 44.426 ms; end-to-end P50 74.367 ms; end-to-end P99 74.702 ms; end-to-end FPS 13.44; energy 634.5555527678376 mJ/frame end-to-end (455.19039366952745 mJ/inference preprocessed-input); INT8 layers 18/247 (7.3%); INT8 layers 18/247; unknown precision 10
+Cooling down for 60 seconds before the next engine.
+Engine: /workspace/project/model/s2_fp16.engine
+Engine size: 39.477 MiB (41394132 bytes)
+Layer CSV: /workspace/project/results/engine_precision/s2_fp16.layers.csv
+Total layers: 295
+Reformatting layers: 43
+Non-reformatting layers with INT8 output: 0
+Non-reformatting layers with FP16 output: 226
+Non-reformatting layers with FP32 output: 14
+Non-reformatting layers with unknown output precision: 12
+Fraction of non-reformatting layers in INT8: 0.00%
+WARNING: some layer output datatypes could not be parsed from TensorRT inspector output; inspect the CSV before reporting these counts.
+Non-INT8 non-reformatting layers grouped by layer type:
+  CaskConvolution: 34 (FP16=34)
+  CaskGemmConvolution: 1 (FP16=1)
+  Resize: 3 (FP16=3)
+  fusion: 16 (FP16=16)
+  gemm: 65 (FP16=65)
+  kgen: 121 (FP16=107, FP32=14)
+  signal: 6 (UNKNOWN=6)
+  wait: 6 (UNKNOWN=6)
+WARNING: TensorRT inspector reported unknown output precision for 12 layer(s); see /workspace/project/results/engine_precision/s2_fp16.layers.csv. The reported fractions retain these layers in the non-reformatting-layer denominator.
+
+[3/4] S2 (FP16): measuring
+Local validation data: /workspace/project/ade20k-scene-parse-150
+Local validation images available: 2000
+Images selected for evaluation: 2000
+Measuring course idle power window (10 s)
+[12/01/2026-01:37:25] [TRT] [W] Using default stream in enqueueV3() may lead to performance issues due to additional calls to cudaStreamSynchronize() by TensorRT to ensure correct synchronization. Please use non-default stream instead.
+Measuring course busy power window (at least 20 s)
+Accuracy evaluation: 100/2000 images
+Accuracy evaluation: 200/2000 images
+Accuracy evaluation: 300/2000 images
+Accuracy evaluation: 400/2000 images
+Accuracy evaluation: 500/2000 images
+Accuracy evaluation: 600/2000 images
+Accuracy evaluation: 700/2000 images
+Accuracy evaluation: 800/2000 images
+Accuracy evaluation: 900/2000 images
+Accuracy evaluation: 1000/2000 images
+Accuracy evaluation: 1100/2000 images
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+Accuracy evaluation: 1200/2000 images
+Accuracy evaluation: 1300/2000 images
+Accuracy evaluation: 1400/2000 images
+Accuracy evaluation: 1500/2000 images
+Accuracy evaluation: 1600/2000 images
+Accuracy evaluation: 1700/2000 images
+Accuracy evaluation: 1800/2000 images
+Accuracy evaluation: 1900/2000 images
+Accuracy evaluation: 2000/2000 images
+S2: mIoU 35.65%; person-class IoU 70.71%; person present in 532/2000 validation images; inference P99 28.525 ms; end-to-end P50 56.908 ms; end-to-end P99 58.796 ms; end-to-end FPS 17.55; energy 451.0823878366448 mJ/frame end-to-end (272.70940883662365 mJ/inference preprocessed-input); FP16 layers 226/252 (89.7%); INT8 layers 0/252; unknown precision 12
+Cooling down for 60 seconds before the next engine.
+Engine: /workspace/project/model/s3_int8.engine
+Engine size: 33.046 MiB (34650964 bytes)
+Layer CSV: /workspace/project/results/engine_precision/s3_int8.layers.csv
+Total layers: 295
+Reformatting layers: 43
+Non-reformatting layers with INT8 output: 17
+Non-reformatting layers with FP16 output: 209
+Non-reformatting layers with FP32 output: 14
+Non-reformatting layers with unknown output precision: 12
+Fraction of non-reformatting layers in INT8: 6.75%
+WARNING: some layer output datatypes could not be parsed from TensorRT inspector output; inspect the CSV before reporting these counts.
+Non-INT8 non-reformatting layers grouped by layer type:
+  CaskConvolution: 20 (FP16=20)
+  Resize: 1 (FP16=1)
+  fusion: 16 (FP16=16)
+  gemm: 65 (FP16=65)
+  kgen: 121 (FP16=107, FP32=14)
+  signal: 6 (UNKNOWN=6)
+  wait: 6 (UNKNOWN=6)
+WARNING: TensorRT inspector reported unknown output precision for 12 layer(s); see /workspace/project/results/engine_precision/s3_int8.layers.csv. The reported fractions retain these layers in the non-reformatting-layer denominator.
+
+[4/4] S3 (INT8): measuring
+Local validation data: /workspace/project/ade20k-scene-parse-150
+Local validation images available: 2000
+Images selected for evaluation: 2000
+Measuring course idle power window (10 s)
+[12/01/2026-01:43:21] [TRT] [W] Using default stream in enqueueV3() may lead to performance issues due to additional calls to cudaStreamSynchronize() by TensorRT to ensure correct synchronization. Please use non-default stream instead.
+Measuring course busy power window (at least 20 s)
+Accuracy evaluation: 100/2000 images
+Accuracy evaluation: 200/2000 images
+Accuracy evaluation: 300/2000 images
+Accuracy evaluation: 400/2000 images
+Accuracy evaluation: 500/2000 images
+Accuracy evaluation: 600/2000 images
+Accuracy evaluation: 700/2000 images
+Accuracy evaluation: 800/2000 images
+Accuracy evaluation: 900/2000 images
+Accuracy evaluation: 1000/2000 images
+Accuracy evaluation: 1100/2000 images
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+NvMapMemAllocInternalTagged: 1075072515 error 12
+NvMapMemHandleAlloc: error 0
+Accuracy evaluation: 1200/2000 images
+Accuracy evaluation: 1300/2000 images
+Accuracy evaluation: 1400/2000 images
+Accuracy evaluation: 1500/2000 images
+Accuracy evaluation: 1600/2000 images
+Accuracy evaluation: 1700/2000 images
+Accuracy evaluation: 1800/2000 images
+Accuracy evaluation: 1900/2000 images
+Accuracy evaluation: 2000/2000 images
+S3: mIoU 35.33%; person-class IoU 70.20%; person present in 532/2000 validation images; inference P99 26.607 ms; end-to-end P50 55.082 ms; end-to-end P99 55.720 ms; end-to-end FPS 18.19; energy 417.0905413216738 mJ/frame end-to-end (245.50758179460445 mJ/inference preprocessed-input); INT8 layers 17/252 (6.7%); INT8 layers 17/252; unknown precision 12
+
+Session 3 saved to /workspace/project/results/jetson_measurements.csv
+
+Three-session measurement summary (range is max minus min):
+S0 s0_fp16 TensorRT: sessions=['1', '2', '3']
+  mIoU (%): mean=45.809, session spread=0.000, n=3
+  accuracy vs FP32 reference 45.81%: -0.001 pp; 43.81% floor in every session: PASS
+  person-class IoU (%): mean=76.745, session spread=0.000, n=3
+  validation images containing person: mean=532.000, session spread=0.000, n=3
+  preprocessed-input mean latency (ms): mean=48.252, session spread=0.408, n=3
+  preprocessed-input P50 (ms): mean=48.222, session spread=0.459, n=3
+  preprocessed-input P99 (ms): mean=48.728, session spread=0.487, n=3
+  preprocessed-input FPS: mean=20.725, session spread=0.175, n=3
+  end-to-end mean latency (ms): mean=78.688, session spread=0.229, n=3
+  end-to-end preprocessing wall time (ms): mean=18.263, session spread=0.315, n=3
+  end-to-end-path inference GPU time (ms): mean=49.620, session spread=0.048, n=3
+  end-to-end postprocessing wall time (ms): mean=48.698, session spread=0.542, n=3
+  end-to-end postprocessing GPU time (ms): mean=10.253, session spread=0.057, n=3
+  end-to-end FPS: mean=12.708, session spread=0.037, n=3
+  end-to-end P50 (ms): mean=78.826, session spread=0.182, n=3
+  end-to-end P99 (ms): mean=79.682, session spread=0.839, n=3
+  preprocessed-input energy (mJ/inference): mean=526.978, session spread=3.861, n=3
+  end-to-end energy (mJ/inference): mean=706.614, session spread=4.606, n=3
+  decision rule (preprocessed-input inference P99 <= 50 ms and mIoU >= 43.81%): PASS in all three sessions
+S1 s1_int8 TensorRT: sessions=['1', '2', '3']
+  mIoU (%): mean=45.502, session spread=0.000, n=3
+  accuracy vs FP32 reference 45.81%: -0.308 pp; 43.81% floor in every session: PASS
+  person-class IoU (%): mean=76.754, session spread=0.000, n=3
+  validation images containing person: mean=532.000, session spread=0.000, n=3
+  preprocessed-input mean latency (ms): mean=43.828, session spread=0.107, n=3
+  preprocessed-input P50 (ms): mean=43.766, session spread=0.154, n=3
+  preprocessed-input P99 (ms): mean=44.466, session spread=0.206, n=3
+  preprocessed-input FPS: mean=22.817, session spread=0.056, n=3
+  end-to-end mean latency (ms): mean=74.298, session spread=0.186, n=3
+  end-to-end preprocessing wall time (ms): mean=18.306, session spread=0.352, n=3
+  end-to-end-path inference GPU time (ms): mean=45.263, session spread=0.039, n=3
+  end-to-end postprocessing wall time (ms): mean=43.774, session spread=0.291, n=3
+  end-to-end postprocessing GPU time (ms): mean=10.191, session spread=0.122, n=3
+  end-to-end FPS: mean=13.459, session spread=0.034, n=3
+  end-to-end P50 (ms): mean=74.391, session spread=0.043, n=3
+  end-to-end P99 (ms): mean=74.919, session spread=0.362, n=3
+  preprocessed-input energy (mJ/inference): mean=454.725, session spread=1.170, n=3
+  end-to-end energy (mJ/inference): mean=634.729, session spread=1.698, n=3
+  decision rule (preprocessed-input inference P99 <= 50 ms and mIoU >= 43.81%): PASS in all three sessions
+S2 s2_fp16 TensorRT: sessions=['1', '2', '3']
+  mIoU (%): mean=35.652, session spread=0.000, n=3
+  accuracy vs FP32 reference 45.81%: -10.158 pp; 43.81% floor in every session: FAIL
+  person-class IoU (%): mean=70.712, session spread=0.000, n=3
+  validation images containing person: mean=532.000, session spread=0.000, n=3
+  preprocessed-input mean latency (ms): mean=28.244, session spread=0.103, n=3
+  preprocessed-input P50 (ms): mean=28.245, session spread=0.057, n=3
+  preprocessed-input P99 (ms): mean=28.543, session spread=0.034, n=3
+  preprocessed-input FPS: mean=35.405, session spread=0.130, n=3
+  end-to-end mean latency (ms): mean=57.027, session spread=0.277, n=3
+  end-to-end preprocessing wall time (ms): mean=16.681, session spread=0.367, n=3
+  end-to-end-path inference GPU time (ms): mean=29.580, session spread=0.268, n=3
+  end-to-end postprocessing wall time (ms): mean=30.234, session spread=0.254, n=3
+  end-to-end postprocessing GPU time (ms): mean=10.254, session spread=0.097, n=3
+  end-to-end FPS: mean=17.536, session spread=0.085, n=3
+  end-to-end P50 (ms): mean=57.074, session spread=0.284, n=3
+  end-to-end P99 (ms): mean=58.591, session spread=1.149, n=3
+  preprocessed-input energy (mJ/inference): mean=272.549, session spread=0.441, n=3
+  end-to-end energy (mJ/inference): mean=449.766, session spread=6.960, n=3
+  decision rule (preprocessed-input inference P99 <= 50 ms and mIoU >= 43.81%): not met in all three sessions
+S3 s3_int8 TensorRT: sessions=['1', '2', '3']
+  mIoU (%): mean=35.332, session spread=0.000, n=3
+  accuracy vs FP32 reference 45.81%: -10.478 pp; 43.81% floor in every session: FAIL
+  person-class IoU (%): mean=70.198, session spread=0.000, n=3
+  validation images containing person: mean=532.000, session spread=0.000, n=3
+  preprocessed-input mean latency (ms): mean=26.348, session spread=0.042, n=3
+  preprocessed-input P50 (ms): mean=26.324, session spread=0.040, n=3
+  preprocessed-input P99 (ms): mean=26.599, session spread=0.015, n=3
+  preprocessed-input FPS: mean=37.953, session spread=0.061, n=3
+  end-to-end mean latency (ms): mean=54.457, session spread=1.101, n=3
+  end-to-end preprocessing wall time (ms): mean=16.217, session spread=0.752, n=3
+  end-to-end-path inference GPU time (ms): mean=27.518, session spread=0.362, n=3
+  end-to-end postprocessing wall time (ms): mean=27.797, session spread=0.418, n=3
+  end-to-end postprocessing GPU time (ms): mean=10.223, session spread=0.027, n=3
+  end-to-end FPS: mean=18.364, session spread=0.372, n=3
+  end-to-end P50 (ms): mean=54.551, session spread=1.468, n=3
+  end-to-end P99 (ms): mean=55.590, session spread=0.254, n=3
+  preprocessed-input energy (mJ/inference): mean=244.922, session spread=1.021, n=3
+  end-to-end energy (mJ/inference): mean=416.046, session spread=3.770, n=3
+  decision rule (preprocessed-input inference P99 <= 50 ms and mIoU >= 43.81%): not met in all three sessions
+
+Differences from S0 s0_fp16 TensorRT; count a difference only when |change| exceeds the larger session range:
+S1 s1_int8 TensorRT:
+  preprocessed-input mean latency: S0 - model=4.424; spread threshold=0.408; larger than spread=yes
+  preprocessed-input P50: S0 - model=4.456; spread threshold=0.459; larger than spread=yes
+  preprocessed-input P99: S0 - model=4.262; spread threshold=0.487; larger than spread=yes
+  preprocessed-input FPS: model - S0=2.092; spread threshold=0.175; larger than spread=yes
+  end-to-end mean latency: S0 - model=4.389; spread threshold=0.229; larger than spread=yes
+  end-to-end P50: S0 - model=4.435; spread threshold=0.182; larger than spread=yes
+  end-to-end P99: S0 - model=4.763; spread threshold=0.839; larger than spread=yes
+  end-to-end FPS: model - S0=0.751; spread threshold=0.037; larger than spread=yes
+  preprocessed-input energy: S0 - model=72.253; spread threshold=3.861; larger than spread=yes
+  end-to-end energy: S0 - model=71.885; spread threshold=4.606; larger than spread=yes
+S2 s2_fp16 TensorRT:
+  preprocessed-input mean latency: S0 - model=20.008; spread threshold=0.408; larger than spread=yes
+  preprocessed-input P50: S0 - model=19.977; spread threshold=0.459; larger than spread=yes
+  preprocessed-input P99: S0 - model=20.185; spread threshold=0.487; larger than spread=yes
+  preprocessed-input FPS: model - S0=14.680; spread threshold=0.175; larger than spread=yes
+  end-to-end mean latency: S0 - model=21.661; spread threshold=0.277; larger than spread=yes
+  end-to-end P50: S0 - model=21.752; spread threshold=0.284; larger than spread=yes
+  end-to-end P99: S0 - model=21.091; spread threshold=1.149; larger than spread=yes
+  end-to-end FPS: model - S0=4.827; spread threshold=0.085; larger than spread=yes
+  preprocessed-input energy: S0 - model=254.428; spread threshold=3.861; larger than spread=yes
+  end-to-end energy: S0 - model=256.848; spread threshold=6.960; larger than spread=yes
+S3 s3_int8 TensorRT:
+  preprocessed-input mean latency: S0 - model=21.904; spread threshold=0.408; larger than spread=yes
+  preprocessed-input P50: S0 - model=21.898; spread threshold=0.459; larger than spread=yes
+  preprocessed-input P99: S0 - model=22.129; spread threshold=0.487; larger than spread=yes
+  preprocessed-input FPS: model - S0=17.228; spread threshold=0.175; larger than spread=yes
+  end-to-end mean latency: S0 - model=24.231; spread threshold=1.101; larger than spread=yes
+  end-to-end P50: S0 - model=24.275; spread threshold=1.468; larger than spread=yes
+  end-to-end P99: S0 - model=24.092; spread threshold=0.839; larger than spread=yes
+  end-to-end FPS: model - S0=5.656; spread threshold=0.372; larger than spread=yes
+  preprocessed-input energy: S0 - model=282.056; spread threshold=3.861; larger than spread=yes
+  end-to-end energy: S0 - model=290.568; spread threshold=4.606; larger than spread=yes
+Spread summary saved to /workspace/project/results/measurement_summary.csv
+(sthanapaisal@jetson-lpcv-04) ~/lpcv $ 

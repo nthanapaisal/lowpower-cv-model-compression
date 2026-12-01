@@ -16,10 +16,24 @@ python3 ./inspect_onnx.py model/segformer_b2_pruned68_ft.onnx | tee results/insp
 python3 ./quantization.py --model baseline --data-root ./ade20k-calibration-1000
 python3 ./quantization.py --model pruned --data-root ./ade20k-calibration-1000
 
-python training/evaluate.py \
+python ./evaluate.py \
   --engine model/s0_fp16.engine \
   --engine model/s1_int8.engine \
   --engine model/s2_fp16.engine \
   --engine model/s3_int8.engine \
   --session 1 \
-  --board-hostname jetson-lpcv-XX
+  --board-hostname jetson-lpcv-04 &&
+  python ./evaluate.py \
+  --engine model/s0_fp16.engine \
+  --engine model/s1_int8.engine \
+  --engine model/s2_fp16.engine \
+  --engine model/s3_int8.engine \
+  --session 2 \
+  --board-hostname jetson-lpcv-04 &&
+  python ./evaluate.py \
+  --engine model/s0_fp16.engine \
+  --engine model/s1_int8.engine \
+  --engine model/s2_fp16.engine \
+  --engine model/s3_int8.engine \
+  --session 3 \
+  --board-hostname jetson-lpcv-04
