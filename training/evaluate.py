@@ -46,6 +46,11 @@ EXTRA_RESULT_COLUMNS = (
     "engine_precision_report_path", "engine_precision_report_status",
     "session_idle_confirmed_before", "session_idle_confirmed_after",
     "latency_e2e_mean_ms", "latency_e2e_p50_ms", "latency_e2e_p99_ms", "latency_e2e_fps",
+    "latency_preprocess_wall_mean_ms", "latency_preprocess_wall_p50_ms", "latency_preprocess_wall_p99_ms",
+    "latency_inference_gpu_mean_ms", "latency_inference_gpu_p50_ms", "latency_inference_gpu_p99_ms",
+    "latency_postprocess_wall_mean_ms", "latency_postprocess_wall_p50_ms", "latency_postprocess_wall_p99_ms",
+    "latency_postprocess_gpu_mean_ms", "latency_postprocess_gpu_p50_ms", "latency_postprocess_gpu_p99_ms",
+    "latency_stage_scope",
     "latency_e2e_warmup_seconds", "latency_e2e_warmup_iterations", "latency_e2e_scope",
     "energy_measurement_scope", "energy_e2e_per_inference_mj",
     "energy_e2e_incremental_per_inference_mj", "power_e2e_idle_mean_mw",
@@ -344,6 +349,10 @@ def print_session_summary(results_csv: Path, summary_csv: Path) -> None:
                              ("latency_p99_ms", "preprocessed-input P99 (ms)"),
                              ("latency_fps", "preprocessed-input FPS"),
                              ("latency_e2e_mean_ms", "end-to-end mean latency (ms)"),
+                             ("latency_preprocess_wall_mean_ms", "end-to-end preprocessing wall time (ms)"),
+                             ("latency_inference_gpu_mean_ms", "end-to-end-path inference GPU time (ms)"),
+                             ("latency_postprocess_wall_mean_ms", "end-to-end postprocessing wall time (ms)"),
+                             ("latency_postprocess_gpu_mean_ms", "end-to-end postprocessing GPU time (ms)"),
                              ("latency_e2e_fps", "end-to-end FPS"),
                              ("latency_e2e_p50_ms", "end-to-end P50 (ms)"),
                              ("latency_e2e_p99_ms", "end-to-end P99 (ms)"),
@@ -443,16 +452,44 @@ def print_session_summary(results_csv: Path, summary_csv: Path) -> None:
     print(f"Spread summary saved to {summary_csv}")
 
 
-def _process_full_frame(model: Any, image: Any, processor: Any, device: Any) -> None:
+def _process_full_frame(model: Any, image: Any, processor: Any, device: Any,
+                        stage_records: list[dict[str, Any]] | None = None) -> None:
+    if stage_records is not None:
+        import torch
+
+        stage_started = time.perf_counter()
     inputs = baseline.preprocess_image(image, processor, height=512, width=512)
+    if stage_records is not None:
+        preprocess_wall_ms = (time.perf_counter() - stage_started) * 1000.0
+        stream = torch.cuda.current_stream(device)
+        inference_start = torch.cuda.Event(enable_timing=True)
+        inference_end = torch.cuda.Event(enable_timing=True)
+        inference_start.record(stream)
     outputs = baseline.run_inference(model, inputs, device, inference_fn=run_engine)
+    if stage_records is not None:
+        inference_end.record(stream)
+        stage_started = time.perf_counter()
     logits = baseline._extract_logits(outputs)
+    if stage_records is not None:
+        postprocess_start = torch.cuda.Event(enable_timing=True)
+        postprocess_end = torch.cuda.Event(enable_timing=True)
+        postprocess_start.record(stream)
     baseline._to_class_maps(logits, 150, target_size=(512, 512))
+    if stage_records is not None:
+        postprocess_end.record(stream)
+        stage_records.append({
+            "preprocess_wall_ms": preprocess_wall_ms,
+            "inference_start": inference_start,
+            "inference_end": inference_end,
+            "postprocess_wall_ms": (time.perf_counter() - stage_started) * 1000.0,
+            "postprocess_start": postprocess_start,
+            "postprocess_end": postprocess_end,
+        })
 
 
 def measure_end_to_end_latency(model: Any, image: Any, processor: Any, device: Any,
                                timed_iterations: int = 1000, warmup_seconds: float = 2.0) -> dict[str, Any]:
-    """Time preprocessing, TensorRT inference, and full-resolution mask conversion."""
+    """Measure the original full-path latency, without per-stage synchronization."""
     import numpy as np
     import torch
 
@@ -465,15 +502,16 @@ def measure_end_to_end_latency(model: Any, image: Any, processor: Any, device: A
     warmup_actual = time.perf_counter() - started
 
     samples_ms = []
+    stage_records: list[dict[str, Any]] = []
     for _ in range(timed_iterations):
         torch.cuda.synchronize(device)
         started = time.perf_counter()
-        _process_full_frame(model, image, processor, device)
+        _process_full_frame(model, image, processor, device, stage_records=stage_records)
         torch.cuda.synchronize(device)
         samples_ms.append((time.perf_counter() - started) * 1000.0)
     values = np.asarray(samples_ms)
     mean_ms = float(values.mean())
-    return {
+    result: dict[str, Any] = {
         "latency_e2e_mean_ms": mean_ms,
         "latency_e2e_p50_ms": float(np.percentile(values, 50)),
         "latency_e2e_p99_ms": float(np.percentile(values, 99)),
@@ -481,7 +519,25 @@ def measure_end_to_end_latency(model: Any, image: Any, processor: Any, device: A
         "latency_e2e_warmup_seconds": warmup_actual,
         "latency_e2e_warmup_iterations": warmup_count,
         "latency_e2e_scope": "image preprocessing + inference + full-resolution class-mask conversion",
+        "latency_stage_scope": (
+            "recorded during the same full-path iterations; preprocessing and postprocessing wall time; "
+            "inference and postprocessing GPU time from CUDA events; postprocessing wall time includes GPU wait, "
+            "so stage values should not be summed to reconstruct full-path latency"
+        ),
     }
+    event_samples = {
+        "inference_gpu": [r["inference_start"].elapsed_time(r["inference_end"]) for r in stage_records],
+        "postprocess_gpu": [r["postprocess_start"].elapsed_time(r["postprocess_end"]) for r in stage_records],
+        "preprocess_wall": [r["preprocess_wall_ms"] for r in stage_records],
+        "postprocess_wall": [r["postprocess_wall_ms"] for r in stage_records],
+    }
+    for stage, stage_values in event_samples.items():
+        stage_array = np.asarray(stage_values)
+        for statistic, value in (("mean", stage_array.mean()),
+                                 ("p50", np.percentile(stage_array, 50)),
+                                 ("p99", np.percentile(stage_array, 99))):
+            result[f"latency_{stage}_{statistic}_ms"] = float(value)
+    return result
 
 
 def measure_end_to_end_energy(model: Any, image: Any, processor: Any, device: Any) -> dict[str, Any]:
