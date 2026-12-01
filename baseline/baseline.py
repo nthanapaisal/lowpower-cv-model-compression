@@ -825,9 +825,8 @@ def _print_comparison(results: list[dict[str, Any]]) -> None:
                "CUDA peak alloc/res MB", "Status")
     print(" | ".join(headers))
     print("-" * 190)
-    by_name = {row["model_name"]: row for row in results}
-    for name, _, _ in MODEL_VARIANTS:
-        row = by_name.get(name, {})
+    for row in results:
+        name = row.get("model_name", "")
         checkpoint = row.get("checkpoint", "")
         model_and_weights = f"{name} ({checkpoint})" if checkpoint else name
         resolution = (f"{row['input_width']}x{row['input_height']}"
@@ -891,6 +890,9 @@ def main() -> None:
                         help="Load and verify the selected local validation images, then exit before model inference")
     parser.add_argument("--check-models", action="store_true",
                         help="Run one validation image through each local TorchScript model on CUDA, then exit")
+    parser.add_argument("--b2-resolutions", type=int, nargs="+", choices=(512, 384, 320, 256),
+                        metavar="SIZE",
+                        help="Run only SegFormer-B2 at each listed square input resolution")
     parser.add_argument("--output", default="baseline_results.csv", help="Comparison CSV path")
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
@@ -915,13 +917,22 @@ def main() -> None:
         return
     results = []
     device_recovered = True
-    for model_name, checkpoint, architecture in MODEL_VARIANTS:
+    if args.b2_resolutions:
+        if len(args.b2_resolutions) != len(set(args.b2_resolutions)):
+            parser.error("--b2-resolutions must not contain duplicate sizes")
+        b2_variant = next(variant for variant in MODEL_VARIANTS if variant[0] == "SegFormer-B2")
+        runs = [(*b2_variant, size) for size in args.b2_resolutions]
+    else:
+        runs = [(*variant, 512) for variant in MODEL_VARIANTS]
+
+    for run_index, (model_name, checkpoint, architecture, resolution) in enumerate(runs):
         local_model = MODEL_DIR / MODEL_FILES[model_name]
-        config = EvaluationConfig(model_name=model_name, model_path=str(local_model), checkpoint=checkpoint,
-                                  architecture=architecture,
-                                  precision="fp32", device="cuda", batch_size=1,
-                                  input_height=512, input_width=512, evaluation_images=args.limit,
-                                  output_csv=args.output)
+        config = EvaluationConfig(
+            model_name=(f"{model_name}-{resolution}" if args.b2_resolutions else model_name),
+            model_path=str(local_model), checkpoint=checkpoint,
+            architecture=architecture, precision="fp32", device="cuda", batch_size=1,
+            input_height=resolution, input_width=resolution,
+            evaluation_images=args.limit, output_csv=args.output)
         if not device_recovered:
             failure = RuntimeError("Skipped because CUDA did not recover after an earlier model failure")
             row = _failure_result(config, failure)
@@ -940,7 +951,7 @@ def main() -> None:
             device_recovered = _recover_cuda()
             if not device_recovered:
                 print("CUDA did not recover; remaining models will be recorded as skipped.", flush=True)
-        if model_name != MODEL_VARIANTS[-1][0] and device_recovered:
+        if run_index < len(runs) - 1 and device_recovered:
             print(f"Cooling down for {INTER_MODEL_COOLDOWN_SECONDS} seconds before the next model.", flush=True)
             time.sleep(INTER_MODEL_COOLDOWN_SECONDS)
     _print_comparison(results)

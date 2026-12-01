@@ -1,10 +1,9 @@
 ade20k-scene-parse-150/
+ade20k-calibration-1000
 AGENTS.md
 instructions/
-model/*
-!model/segformer_b2_pruned68_ft.onnx
-!model/segformer_b2_pruned68_ft.pth
+model/
 __pycache__/
 pruning/.cache/
 ade20k_subset.tar
-output/
+ade20k-calibration-1000/

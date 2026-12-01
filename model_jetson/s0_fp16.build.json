@@ -1,0 +1,27 @@
+{
+  "source_onnx": "/workspace/project/model/segformer_b2.onnx",
+  "source_onnx_sha256": "287852404db2d5747511c9760336ea82069376ed71bcfbd51460c90d90e323ff",
+  "engine": "/workspace/project/model/s0_fp16.engine",
+  "precision_requested": "fp16",
+  "input_shape": [
+    1,
+    3,
+    512,
+    512
+  ],
+  "output_shape": [
+    1,
+    150,
+    128,
+    128
+  ],
+  "calibration_count": 0,
+  "calibration_images": [],
+  "calibration_seed": null,
+  "calibration_cache": null,
+  "calibration_cache_reused": false,
+  "calibration_cache_written": false,
+  "engine_build_seconds": 712.598,
+  "engine_build_started_at_utc": "2026-11-30T00:20:52+00:00",
+  "engine_build_finished_at_utc": "2026-11-30T00:32:45+00:00"
+}
