@@ -72,6 +72,7 @@ training/                    Nikki: export, TensorRT engines and Jetson evaluati
   calibration_data.py        1,000-image INT8 calibration set
   quantization.py            build S0-S3 engines (modified_lab1_trt.py) + layer precision reports
   evaluate.py                accuracy, model alone and full path latency, energy, stage timings (one session per run)
+  distill.py, finetune.py    empty placeholders (S4 was not built)
 helpers/                     course-supplied lab1_trt.py and power_window.py
 scripts/
   run_pipeline.sh            pruning pipeline for one ratio, start to finish
